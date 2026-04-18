@@ -76,7 +76,8 @@ Each store is constructible against a temp directory and has its own unit tests.
 - `Memory().remember("I prefer dark mode", kind="preference")` persists across process restart.
 - `Memory().recall("dark mode")` returns that fact with score > 0.7.
 - Editing the markdown note created for that fact in Obsidian and saving it updates the LanceDB row within 1 s.
-- A 1000-fact write + 1000-query benchmark finishes under 10 s cold on M1 Max.
+- **Throughput (single-call path):** 200 `remember()` + 200 `recall()` calls complete under 15 s cold on M1 Max. This is the real-world agent loop; LanceDB FFI floor is ~35 ms/call.
+- **Throughput (bulk path):** 1000 facts via `SemanticStore.batch_upsert` complete under 2 s. Used by the rebuild-semantic CLI and any bulk ingest.
 
 ## 10. Resolved decisions
 
