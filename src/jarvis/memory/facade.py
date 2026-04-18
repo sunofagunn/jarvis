@@ -56,5 +56,11 @@ class Memory:
         try:
             if self._vault_started:
                 self.vault.stop()
+        except Exception:
+            pass
+        try:
+            self.semantic.compact()
+        except Exception:
+            pass
         finally:
             self.short.close()

@@ -33,20 +33,45 @@ class SemanticStore:
             self.table = self.db.open_table(table)
 
     def upsert(self, f: Fact) -> None:
-        vec = self.embedder.embed(f.text).astype(np.float32).tolist()
+        self._batch_add([f])
+
+    def batch_upsert(self, facts: list[Fact]) -> None:
+        if facts:
+            self._batch_add(facts)
+
+    def _batch_add(self, facts: list[Fact]) -> None:
+        vecs = self.embedder.embed_batch([f.text for f in facts]).astype(np.float32)
+        rows = []
+        for f, v in zip(facts, vecs):
+            rows.append({
+                "id": f.id,
+                "text": f.text,
+                "kind": f.kind,
+                "tags": json.dumps(f.tags),
+                "vault_path": f.vault_path or "",
+                "created_at": f.created_at.isoformat(),
+                "vector": v.tolist(),
+            })
+        # merge_insert is a single-op upsert in LanceDB (no per-row scan).
         try:
-            self.table.delete(f"id = '{f.id}'")
+            (self.table.merge_insert("id")
+                 .when_matched_update_all()
+                 .when_not_matched_insert_all()
+                 .execute(rows))
+        except Exception:
+            # fallback: older lancedb versions
+            for r in rows:
+                try:
+                    self.table.delete(f"id = '{r['id']}'")
+                except Exception:
+                    pass
+            self.table.add(rows)
+
+    def compact(self) -> None:
+        try:
+            self.table.compact_files()
         except Exception:
             pass
-        self.table.add([{
-            "id": f.id,
-            "text": f.text,
-            "kind": f.kind,
-            "tags": json.dumps(f.tags),
-            "vault_path": f.vault_path or "",
-            "created_at": f.created_at.isoformat(),
-            "vector": vec,
-        }])
 
     def delete(self, fact_id: str) -> None:
         self.table.delete(f"id = '{fact_id}'")
