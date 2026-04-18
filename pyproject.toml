@@ -15,6 +15,9 @@ dependencies = [
 mlx = ["mlx>=0.18", "mlx-embeddings>=0.0.3"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-benchmark>=4"]
 
+[project.scripts]
+jarvis-memory = "jarvis.memory.cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
