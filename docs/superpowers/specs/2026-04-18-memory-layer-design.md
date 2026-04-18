@@ -78,7 +78,7 @@ Each store is constructible against a temp directory and has its own unit tests.
 - Editing the markdown note created for that fact in Obsidian and saving it updates the LanceDB row within 1 s.
 - A 1000-fact write + 1000-query benchmark finishes under 10 s cold on M1 Max.
 
-## 10. Open questions
+## 10. Resolved decisions
 
-- Embedding model default: local `bge-m3` via MLX (private, ~5s startup) vs `text-embedding-3-small` (fast, cheap, leaves the machine). **Recommendation:** local by default, API as opt-in fallback for cold-start speed.
-- Do you want the vault path to be your existing Obsidian vault, or a new one dedicated to Jarvis? **Recommendation:** new vault, linked from your main vault, so Jarvis-generated notes don't pollute your human workspace.
+- **Embedding model:** local `bge-m3` via MLX by default (private, ~5 s cold start). Opt-in `text-embedding-3-small` API fallback for cold-start or when > 10k docs need bulk embedding.
+- **Vault path:** fresh `~/Obsidian/Jarvis`. On first run, create a `Jarvis MOC.md` symlink inside the user's main vault pointing to `~/Obsidian/Jarvis/index.md` so navigation works from either side.

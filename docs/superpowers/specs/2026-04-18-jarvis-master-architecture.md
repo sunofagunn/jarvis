@@ -68,8 +68,14 @@ Rationale: nothing works without memory; nothing *safely* works without the veri
 
 The system will hallucinate sometimes. The retry-verify-escalate contract and the replay log exist so (a) hallucinations get caught before causing damage, and (b) the ones that slip through are recoverable. "No hallucination" is not a design property; "contained, logged, reversible" is.
 
-## 8. Open questions for user
+## 8. Resolved decisions
 
-- Is per-action-type approval granularity OK, or do you want one global "autonomous vs confirm-everything" toggle with per-skill overrides?
-- iPhone push channel for approvals — ntfy.sh, Pushover, or custom APNs? (ntfy is free/local-runnable; recommended.)
-- Voice cloning consent: do you already have a ~10s clean recording of yourself, or should we record one during setup?
+- **Approval model:** single global mode toggle `autonomous | confirm-everything`, with optional per-skill overrides in `skills/<name>/meta.yaml`. Default: `confirm-everything` on first boot, user flips to `autonomous` when trust is built.
+- **Presence + escalation:** Jarvis tracks user presence via (a) HUD focus/idle, (b) recent voice/keyboard activity. If autonomous mode hits an `ask_human` event and the user is AFK (no input > 60 s), it escalates to iPhone via **ntfy.sh** (self-hosted). The user can reply from the phone notification; reply feeds back into the orchestrator as `human_input`.
+- **Obsidian vault:** fresh vault at `~/Obsidian/Jarvis`, with a symlinked MOC note inside the user's main vault (`Jarvis MOC.md`) linking back for cross-navigation. Keeps Jarvis-generated notes out of the human workspace while remaining reachable.
+- **Voice cloning model:** reinforcement-on-daily-use. Implementation:
+  1. Bootstrap from a 10 s consented enrollment recording on first run.
+  2. Every subsequent voice turn the user speaks is saved (opt-in, local only) to `~/.jarvis/voice/clips/`.
+  3. Nightly job rebuilds the XTTS v2 speaker embedding from a sliding window of the cleanest N=30 recent clips (VAD-filtered, SNR-ranked).
+  4. Once ≥ 2 h of clean audio accumulates, graduate to a LoRA fine-tune of XTTS v2 (or F5-TTS if quality plateaus). Retraining runs weekly, off-hours, on the M1 Max.
+  5. User can review/delete any clip from the HUD settings; deletions trigger re-embedding on next nightly run.
