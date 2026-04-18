@@ -1,3 +1,1 @@
-from jarvis.memory.facade import Memory
-
-__all__ = ["Memory"]
+# Memory will be re-exported after Task 7 when facade.py is created
