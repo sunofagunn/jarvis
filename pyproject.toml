@@ -33,3 +33,6 @@ packages = ["src/jarvis"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+  "live: tests that shell out to real external services; opt-in",
+]
