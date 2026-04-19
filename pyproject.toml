@@ -21,6 +21,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-benchmark>=4"]
 
 [project.scripts]
 jarvis-memory = "jarvis.memory.cli:main"
+jarvis-hud = "jarvis.hud.cli:main"
 
 [build-system]
 requires = ["hatchling"]
