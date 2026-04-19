@@ -11,7 +11,7 @@ def _ulid() -> str:
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
-ApprovalStatus = Literal["implicit", "approved", "denied", "autonomous"]
+ApprovalStatus = Literal["implicit", "approved", "denied", "autonomous", "dry_run"]
 PostcheckStatus = Literal["pass", "fail", "error"]
 EventKind = Literal["ask_human", "approval", "warning"]
 
