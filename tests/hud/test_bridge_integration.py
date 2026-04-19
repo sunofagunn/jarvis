@@ -122,8 +122,14 @@ def test_prompt_invokes_orchestrator(tmp_path):
                        orchestrator=orch, emit=cap)
     bridge.attach()
     bridge.handle_command('{"type":"prompt","text":"hello world"}')
+    # _run_prompt now runs on a background thread — wait briefly for events
+    import time as _t
+    for _ in range(20):
+        types = [parse_event(s).type for s in cap.out]
+        if "task_ended" in types:
+            break
+        _t.sleep(0.05)
     assert orch.calls == ["hello world"]
-    # should emit task_started and task_ended
     types = [parse_event(s).type for s in cap.out]
     assert "task_started" in types and "task_ended" in types
     mem.close()

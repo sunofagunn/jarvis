@@ -64,6 +64,9 @@ class HermesBackend:
         provider: str = "auto",
         model: str | None = None,
         session_id: str | None = None,
+        skills: list[str] | None = None,    # -s flag; preload these skills
+        toolsets: list[str] | None = None,  # -t flag
+        yolo: bool = True,                  # bypass dangerous-command approval prompts
         timeout_s: float = 600.0,
         runner: HermesRunner | None = None,
         extra_flags: list[str] | None = None,
@@ -72,6 +75,9 @@ class HermesBackend:
         self.provider = provider
         self.model = model
         self.session_id = session_id
+        self.skills = list(skills or [])
+        self.toolsets = list(toolsets or [])
+        self.yolo = yolo
         self.timeout_s = timeout_s
         self._runner = runner or _default_runner
         self._extra = list(extra_flags or [])
@@ -92,6 +98,12 @@ class HermesBackend:
             argv += ["--provider", self.provider]
         if self.model:
             argv += ["-m", self.model]
+        if self.skills:
+            argv += ["-s", ",".join(self.skills)]
+        if self.toolsets:
+            argv += ["-t", ",".join(self.toolsets)]
+        if self.yolo:
+            argv += ["--yolo"]
         if self.session_id:
             argv += ["--resume", self.session_id]
         argv += self._extra
@@ -144,10 +156,12 @@ class HermesBackend:
         return stdout.strip()
 
     def run(self, req: AgentRequest) -> AgentResult:
+        import sys, os as _os
         query = self._compose_query(req)
         runner = _require_live(self._runner)
         argv = self._argv(query)
         t0 = time.perf_counter()
+        debug = _os.environ.get("JARVIS_DEBUG_HERMES") == "1"
         try:
             cp = runner(argv, query)
         except subprocess.TimeoutExpired:
@@ -162,12 +176,29 @@ class HermesBackend:
             return AgentResult(ok=False, reason=f"{type(e).__name__}: {e}",
                                latency_ms=int((time.perf_counter() - t0) * 1000))
         latency_ms = int((time.perf_counter() - t0) * 1000)
+        if debug:
+            print(f"[hermes-backend] argv={argv}", file=sys.stderr, flush=True)
+            print(f"[hermes-backend] rc={cp.returncode} stderr_len={len(cp.stderr or '')} stdout_len={len(cp.stdout or '')} latency={latency_ms}ms", file=sys.stderr, flush=True)
+            if cp.stderr:
+                print(f"[hermes-backend] stderr head: {cp.stderr[:400]!r}", file=sys.stderr, flush=True)
+            if cp.stdout:
+                print(f"[hermes-backend] stdout head: {cp.stdout[:400]!r}", file=sys.stderr, flush=True)
         if cp.returncode != 0:
-            reason = (cp.stderr or "").strip() or f"exit code {cp.returncode}"
-            return AgentResult(ok=False, reason=reason, latency_ms=latency_ms)
+            # Hermes often writes errors to STDOUT (not stderr). Check both.
+            reason = ((cp.stderr or "").strip()
+                      or (cp.stdout or "").strip()
+                      or f"exit code {cp.returncode}")
+            return AgentResult(ok=False, reason=reason[:500], latency_ms=latency_ms)
         answer = self._extract_answer(cp.stdout or "")
         if not answer:
-            return AgentResult(ok=False, reason="empty Hermes output", latency_ms=latency_ms)
+            # Surface a bit of stderr/stdout if the extractor came back empty
+            hint = ""
+            if cp.stderr:
+                hint = f" stderr: {cp.stderr.strip()[:200]}"
+            elif cp.stdout:
+                hint = f" stdout: {cp.stdout.strip()[:200]}"
+            return AgentResult(ok=False, reason=f"empty Hermes output.{hint}",
+                               latency_ms=latency_ms)
         return AgentResult(
             ok=True, output=answer,
             used_tools=[f"hermes:{self.provider}" + (f":{self.model}" if self.model else "")],

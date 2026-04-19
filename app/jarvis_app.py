@@ -56,6 +56,12 @@ def _run_server(port: int) -> None:
     from jarvis.orchestrator.backends.grok import GrokBackend
     from jarvis.orchestrator.backends.hermes import HermesBackend
     from jarvis.orchestrator.backends.local_hermes import LocalHermesBackend
+    from jarvis.executor import MultiStepExecutor, Planner
+    from jarvis.control import ControlPlane
+    from jarvis.control.adapters.applescript import RealAppleScript
+    from jarvis.control.adapters.ax import RealAX
+    from jarvis.control.adapters.ax_live import PyObjCAXEngine
+    from jarvis.control.adapters.fake import FakeBrowser, FakeOmniParser
     from jarvis.hud import HudBridge, build_app, WsConnections
     import uvicorn
 
@@ -76,7 +82,20 @@ def _run_server(port: int) -> None:
         approval_timeout=30.0, ask_human_timeout=20.0,
     )
     agents = {
-        "hermes":       HermesBackend(provider="xai", model="grok-4-latest"),
+        # PRIMARY Hermes with skill suite + toolsets pre-loaded. --yolo lets
+        # Hermes act autonomously without its own approval prompts; Jarvis
+        # already gates risky work via the verifier/safe-mode layer.
+        "hermes": HermesBackend(
+            provider="xai", model="grok-4-latest",
+            # skills are FEATURE bundles (apple, github, etc.) — not toolsets
+            skills=["imessage", "apple-notes", "apple-reminders", "findmy",
+                    "obsidian", "mcporter"],
+            # toolsets are tool FAMILIES Hermes loads (browser, file, memory…)
+            toolsets=["browser", "terminal", "file", "messaging", "vision",
+                      "web", "code_execution", "delegation", "todo",
+                      "memory", "image_gen", "session_search"],
+            yolo=True,
+        ),
         "claude_code":  ClaudeCodeBackend(max_turns=3),
         "codex":        CodexBackend(sandbox="read-only"),
         "grok":         GrokBackend(),
@@ -86,9 +105,37 @@ def _run_server(port: int) -> None:
     orch = Orchestrator(memory=memory, verifier=verifier, router=Router(),
                         agents=agents, skills=skills)
 
+    # Real control plane for the executor's vision + GUI tools
+    control = ControlPlane(
+        verifier=verifier,
+        ax=RealAX(engine=PyObjCAXEngine(depth_limit=2)),
+        osa=RealAppleScript(),
+        omni=FakeOmniParser(detections=[]),   # upgraded below if real engine available
+        browser=FakeBrowser(),
+        safe_mode=(memory.short.get_kv("safe_mode") or "true") == "true",
+    )
+    # Try to load the real OmniParser engine if weights + deps are present.
+    # RealOmniParser wraps the engine with the right `.detect(bytes) -> list`
+    # surface that the executor expects.
+    try:
+        from jarvis.control.adapters.omni_live import LocalOmniEngine
+        from jarvis.control.adapters.omniparser import RealOmniParser
+        control.omni = RealOmniParser(engine=LocalOmniEngine(conf_threshold=0.15))
+    except Exception:
+        pass  # keep FakeOmniParser
+
+    # Planner uses Grok direct (faster than full Hermes CLI, still JSON-capable).
+    # Grok knows the 16 tool names via the planner prompt.
+    planner = Planner(planner_agent=agents["grok"])
+    executor = MultiStepExecutor(
+        orchestrator=orch, control=control, memory=memory,
+        planner=planner, omni=control.omni,
+    )
+
     conns = WsConnections()
     bridge = HudBridge(bus=bus, memory=memory, verifier=verifier,
-                       orchestrator=orch, emit=conns.broadcast_event)
+                       orchestrator=orch, executor=executor,
+                       emit=conns.broadcast_event)
     bridge.attach()
     app = build_app(bridge, conns)
     try:

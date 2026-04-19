@@ -174,8 +174,7 @@ class MultiStepExecutor:
         if tool.startswith("agent."):
             backend_name = tool.split(".", 1)[1]
             prompt = args.get("prompt") or args.get("task") or task.goal
-            # Route through the orchestrator so memory+verifier+replay apply
-            return self._dispatch_agent(backend_name, prompt, task)
+            return self._dispatch_agent(backend_name, prompt, task, history=history)
 
         if tool == "memory.recall":
             query = args.get("query", "")
@@ -255,16 +254,54 @@ class MultiStepExecutor:
 
         raise ValueError(f"unknown control tool: {tool}")
 
-    def _dispatch_agent(self, backend_name: str, prompt: str, task: Task) -> dict:
-        # Short circuit: use orchestrator.handle so memory+verifier apply.
-        # But the router would re-route — here we want to PIN the backend.
-        # Dispatch directly while still writing to memory.
+    def _dispatch_agent(self, backend_name: str, prompt: str, task: Task,
+                        *, history: list[StepResult] | None = None,
+                        extra_context: dict | None = None) -> dict:
+        """Run one agent. If history has a recent vision.detect or vision.screenshot,
+        append a 'Prior step outputs:' section to the prompt so the agent has
+        the context it needs to actually answer the question."""
         agent = self.orch.agents.get(backend_name)
         if agent is None:
             raise RuntimeError(f"no agent registered: {backend_name}")
         from jarvis.orchestrator.agent import AgentRequest
+
+        # Augment the prompt with recent vision + tool output context so the
+        # agent doesn't reply "I don't know" when earlier steps produced data.
+        aug = prompt
+        if history:
+            snippets: list[str] = []
+            for h in history[-4:]:
+                if not h.ok:
+                    continue
+                if h.tool == "vision.detect" and isinstance(h.output, list):
+                    snippets.append(
+                        f"[{h.tool}] detected {len(h.output)} element(s). "
+                        f"First 5: " +
+                        "; ".join(f"{d.get('label','?')} at {d.get('box',{})}"
+                                  for d in h.output[:5])
+                    )
+                elif h.tool == "vision.screenshot" and isinstance(h.output, (bytes, bytearray)):
+                    snippets.append(f"[{h.tool}] captured {len(h.output)}-byte PNG")
+                elif h.tool.startswith("control.") and isinstance(h.output, dict):
+                    s = h.output.get("output") or h.output.get("stdout")
+                    if s:
+                        snippets.append(f"[{h.tool}] {str(s)[:200]}")
+                elif h.tool.startswith("agent.") and isinstance(h.output, dict):
+                    s = h.output.get("output")
+                    if s:
+                        snippets.append(f"[{h.tool}] {str(s)[:300]}")
+                elif h.tool == "memory.recall" and isinstance(h.output, list):
+                    snippets.append(f"[memory] {len(h.output)} matches: " +
+                                    "; ".join(r.get("text","")[:80] for r in h.output[:3]))
+            if snippets:
+                aug = (
+                    "Prior step outputs in this task:\n"
+                    + "\n".join(f"  - {s}" for s in snippets)
+                    + "\n\nNow: " + prompt
+                )
+
         ctx = self.memory.recall(prompt, k=6) if self.memory else []
-        req = AgentRequest(task=prompt, context=ctx, skills=[], task_id=task.id)
+        req = AgentRequest(task=aug, context=ctx, skills=[], task_id=task.id)
         res = agent.run(req)
         if self.memory and res.ok:
             self.memory.remember(res.output, kind="outcome",
@@ -273,20 +310,36 @@ class MultiStepExecutor:
                 "used_tools": res.used_tools}
 
 
+_PLACEHOLDER_ANSWERS = {"(done)", "(none)", "", "done"}
+
+
 def _coerce_answer(step: Step, result: StepResult, history: list[StepResult]) -> str:
+    # Prefer an explicit answer in the done step's output
     if isinstance(result.output, str):
-        return result.output
+        s = result.output.strip()
+        if s and s.lower() not in _PLACEHOLDER_ANSWERS:
+            return result.output
     if isinstance(result.output, dict):
-        ans = result.output.get("output") or result.output.get("answer")
-        if isinstance(ans, str):
-            return ans
-    # maybe the answer is the previous step's output
-    if history and len(history) >= 2:
-        prior = history[-2]
-        if isinstance(prior.output, str):
+        for k in ("output", "answer"):
+            v = result.output.get(k)
+            if isinstance(v, str):
+                s = v.strip()
+                if s and s.lower() not in _PLACEHOLDER_ANSWERS:
+                    return v
+    # Otherwise walk back through history, newest first, for the most recent
+    # string-shaped output — agent calls, AppleScript stdout, detection summaries.
+    for prior in reversed(history[:-1]):
+        if isinstance(prior.output, str) and prior.output.strip():
             return prior.output
         if isinstance(prior.output, dict):
-            ans = prior.output.get("output") or prior.output.get("answer")
-            if isinstance(ans, str):
-                return ans
+            for k in ("output", "answer"):
+                v = prior.output.get(k)
+                if isinstance(v, str) and v.strip():
+                    return v
+            # AppleScript output shape: {"stdout": "..."}
+            v = prior.output.get("stdout")
+            if isinstance(v, str) and v.strip():
+                return v
+        if isinstance(prior.output, list) and prior.output:
+            return f"{len(prior.output)} items"
     return "(done)"

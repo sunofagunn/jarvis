@@ -102,6 +102,32 @@
   .replay-row .err { color: var(--red); }
   .replay-row .lat { color: var(--dim); }
 
+  /* Plan + step stream */
+  .plan-card { border: 1px solid var(--edge); border-radius: var(--radius);
+               padding: 10px 12px; margin: 10px 0; background: var(--bg); }
+  .plan-card .goal { font-size: 12px; color: var(--dim); margin-bottom: 8px; }
+  .step-row { display: flex; gap: 8px; align-items: flex-start;
+              font-size: 12px; padding: 6px 4px;
+              border-bottom: 1px dashed var(--edge); }
+  .step-row:last-child { border-bottom: none; }
+  .step-row .idx { color: var(--dim); font-variant-numeric: tabular-nums;
+                   min-width: 1.5em; }
+  .step-row .tool { color: var(--accent-2); font-family: ui-monospace, monospace;
+                     min-width: 140px; }
+  .step-row .rationale { color: var(--dim); flex: 1; }
+  .step-row .status { color: var(--dim); min-width: 60px; text-align: right; }
+  .step-row.ok .status { color: var(--green); }
+  .step-row.err .status { color: var(--red); }
+  .step-row.running .status { color: var(--accent); animation: pulse 1.2s infinite; }
+  .step-row.pending .status { color: var(--dim); }
+  .step-row .summary { display: block; color: var(--text); font-size: 11px;
+                       word-break: break-word; margin-top: 3px;
+                       padding-left: 1.5em; }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
   /* Safe-mode hold */
   .safe-toggle { display: flex; align-items: center; gap: 8px;
                  padding: 10px 12px; border: 1px solid var(--edge);
@@ -201,6 +227,7 @@
   let ws = null;
   let safeMode = true;
   let mode = "confirm-everything";
+  let currentPlan = null;   // { task_id, card: HTMLElement, rows: { [step_id]: HTMLElement } }
 
   function addMsg(who, text, cls = "") {
     const el = document.createElement("div");
@@ -221,6 +248,80 @@
       <span class="tool">${r.tool}</span>
       <span class="lat">${r.latency_ms}ms</span>`;
     return row;
+  }
+
+  function renderPlan(m) {
+    // Render the plan card in the chat stream with one row per step
+    const card = document.createElement("div");
+    card.className = "plan-card";
+    card.dataset.taskId = m.task_id;
+    const rows = {};
+    let html = `<div class="goal">🧭 plan for <b>"${escapeHtml(m.goal)}"</b> — ${m.steps.length} step${m.steps.length===1?'':'s'}</div>`;
+    m.steps.forEach((s, i) => {
+      html += `
+        <div class="step-row pending" data-step-id="${s.id}">
+          <span class="idx">${i+1}.</span>
+          <span class="tool">${s.tool}</span>
+          <span class="rationale">${escapeHtml(s.rationale || '')}</span>
+          <span class="status">pending</span>
+        </div>`;
+    });
+    card.innerHTML = html;
+    const msg = document.createElement("div");
+    msg.className = "msg sys";
+    msg.innerHTML = `<div class="who">planning</div>`;
+    msg.appendChild(card);
+    chat.appendChild(msg);
+    chat.scrollTop = chat.scrollHeight;
+
+    card.querySelectorAll(".step-row").forEach(r => {
+      rows[r.dataset.stepId] = r;
+    });
+    currentPlan = { task_id: m.task_id, card, rows };
+  }
+
+  function markStepRunning(m) {
+    if (!currentPlan) return;
+    const row = currentPlan.rows[m.step_id];
+    if (!row) return;
+    row.classList.remove("pending");
+    row.classList.add("running");
+    row.querySelector(".status").textContent = "running…";
+  }
+
+  function markStepEnded(m) {
+    if (!currentPlan) return;
+    const row = currentPlan.rows[m.step_id];
+    if (!row) return;
+    row.classList.remove("running", "pending");
+    row.classList.add(m.ok ? "ok" : "err");
+    row.querySelector(".status").textContent =
+        (m.ok ? "✓" : "✗") + " " + m.latency_ms + "ms";
+    if (m.summary) {
+      let sum = row.querySelector(".summary");
+      if (!sum) {
+        sum = document.createElement("span");
+        sum.className = "summary";
+        row.appendChild(sum);
+      }
+      sum.textContent = m.summary;
+    }
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function renderReplanNote(m) {
+    if (!currentPlan || !currentPlan.card) return;
+    const note = document.createElement("div");
+    note.className = "goal";
+    note.style.color = "var(--red)";
+    note.textContent = `⚠ replan #${m.replan_index}: ${m.blocker}`;
+    currentPlan.card.appendChild(note);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;",
+    })[c]);
   }
   function renderApproval(evt) {
     const card = document.createElement("div");
@@ -286,6 +387,15 @@
         addMsg("jarvis", "Hello. I am live. Type below or hold the mic hotkey.", "sys");
       } else if (m.type === "task_started") {
         nowDoing.textContent = m.prompt || "(working)";
+        currentPlan = { task_id: m.task_id, card: null, rows: {} };
+      } else if (m.type === "plan_created") {
+        renderPlan(m);
+      } else if (m.type === "step_started") {
+        markStepRunning(m);
+      } else if (m.type === "step_ended") {
+        markStepEnded(m);
+      } else if (m.type === "replan") {
+        renderReplanNote(m);
       } else if (m.type === "task_ended") {
         nowDoing.textContent = "idle";
         addMsg("jarvis", m.output || (m.ok ? "(done)" : "(failed)"), "agent");

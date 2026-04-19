@@ -52,9 +52,46 @@ class ReplayTailEvt(BaseModel):
     type: Literal["replay_tail"] = "replay_tail"
     rows: list[dict[str, Any]] = Field(default_factory=list)
 
+class PlanCreatedEvt(BaseModel):
+    """Emitted once per task, right after the planner returns a plan."""
+    type: Literal["plan_created"] = "plan_created"
+    task_id: str = ""
+    goal: str = ""
+    steps: list[dict[str, Any]] = Field(default_factory=list)   # [{id, tool, rationale}]
+
+class StepStartedEvt(BaseModel):
+    """Emitted as each step begins execution."""
+    type: Literal["step_started"] = "step_started"
+    task_id: str = ""
+    step_index: int = 0
+    step_id: str = ""
+    tool: str = ""
+    args: dict[str, Any] = Field(default_factory=dict)
+    rationale: str = ""
+
+class StepEndedEvt(BaseModel):
+    """Emitted after each step completes."""
+    type: Literal["step_ended"] = "step_ended"
+    task_id: str = ""
+    step_index: int = 0
+    step_id: str = ""
+    tool: str = ""
+    ok: bool = True
+    summary: str = ""           # short stringified preview of output
+    latency_ms: int = 0
+    reason: str | None = None
+
+class ReplanEvt(BaseModel):
+    """Emitted when the executor replans due to a blocker."""
+    type: Literal["replan"] = "replan"
+    task_id: str = ""
+    blocker: str = ""
+    replan_index: int = 0
+
 Event = Union[
     Hello, TaskStartedEvt, TaskEndedEvt, ToolCallEvt, ApprovalRequestEvt,
     AskHumanEvt, ModeChangedEvt, SafeModeChangedEvt, ReplayTailEvt,
+    PlanCreatedEvt, StepStartedEvt, StepEndedEvt, ReplanEvt,
 ]
 _event_adapter = TypeAdapter(Event)
 

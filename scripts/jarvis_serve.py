@@ -65,8 +65,11 @@ def main() -> int:
         bus=bus,
         presence=Presence(is_afk_override=False),
         mode_provider=lambda: memory.short.get_kv("mode") or "confirm-everything",
-        approval_timeout=300.0,
-        ask_human_timeout=300.0,
+        # Tuned for interactive use: 30 s to click approve, 20 s for ask-human
+        # to give up and return a failure row. Much better than the 5 min default
+        # — failures show up fast and you can retry without a long wait.
+        approval_timeout=30.0,
+        ask_human_timeout=20.0,
     )
     # Per the architecture plan, Hermes Agent is the PRIMARY orchestrator.
     # It has persistent sessions, learning loop, built-in skills, and it
