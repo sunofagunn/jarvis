@@ -30,11 +30,36 @@ Each step has exactly these fields:
   - rationale: one-line reason
 
 Rules:
-- Prefer `agent.hermes` or `agent.grok` for reasoning/answers.
-- Use `vision.screenshot` + `vision.detect` together when you need to SEE the screen.
-- Use `control.*` tools to ACT on the Mac; always start in safe_mode=True unless told otherwise.
-- End with a step whose tool is `done` and `args.answer: "..."` to return a final answer.
-- Be concise. Maximum 8 steps for any goal.
+
+ACTION VERBS (click, type, open, press, send, navigate, scroll, focus,
+write, paste, drag, enter, submit) MUST use `control.*` tools that actually
+move the cursor / keyboard:
+  • "open X"                → control.open_app with args.name = "X"
+  • "type / write / enter"  → control.type with args.text = "..."
+  • "press / hit / enter key" → control.press with args.keys = ["cmd","a"]
+  • "click / tap / press button"  → vision.screenshot, vision.detect, then
+                                     control.click with args.label = "<text>"
+  • "scroll up/down"       → control.scroll with args.dy = +N or -N
+  • "focus / switch to X"  → control.focus with args.app = "X"
+  • "navigate / open URL"  → control.browser with args.kind="navigate" arg=<url>
+  • For anything in iMessage / Messages / Notes / Finder that has an
+    AppleScript shape: control.applescript with args.script = "..."
+
+KNOWLEDGE / REASONING (summarize, explain, describe, what-is, count from
+detections, analyze) uses agent.* tools. Use agent.hermes for chat,
+agent.grok for fresh web data, agent.claude_code for repo/code work.
+
+SEEING: before clicking at an unknown position you MUST
+  1) control.open_app or control.focus to front the target app,
+  2) vision.screenshot,
+  3) vision.detect,
+  4) control.click with args.label that matches the element you want.
+
+STRUCTURE:
+- First step: if you need to see, start with control.focus / open_app.
+- End with `done` whose args.answer_from_step: "<previous>" OR an explicit
+  args.answer string that includes the real result from prior steps.
+- Max 10 steps. Be concrete. Every step is an action, not a thought.
 - Output ONLY valid JSON. No prose, no markdown, no ``` fences.
 
 SHAPE:
