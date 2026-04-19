@@ -98,12 +98,25 @@ class ShortTermStore:
         )
 
     def search_fts(self, query: str, k: int = 8) -> list[Fact]:
-        rows = self.conn.execute(
-            "SELECT f.id,f.text,f.kind,f.tags,f.created_at "
-            "FROM facts_fts JOIN facts f ON f.rowid = facts_fts.rowid "
-            "WHERE facts_fts MATCH ? LIMIT ?",
-            (query, k),
-        ).fetchall()
+        # FTS5 treats many characters as special syntax; coerce the query into
+        # a safe OR-of-tokens to avoid "syntax error" on punctuation like ".".
+        tokens = [
+            "".join(ch for ch in t if ch.isalnum() or ch == "_")
+            for t in query.split()
+        ]
+        tokens = [t for t in tokens if t]
+        if not tokens:
+            return []
+        fts_query = " OR ".join(tokens)
+        try:
+            rows = self.conn.execute(
+                "SELECT f.id,f.text,f.kind,f.tags,f.created_at "
+                "FROM facts_fts JOIN facts f ON f.rowid = facts_fts.rowid "
+                "WHERE facts_fts MATCH ? LIMIT ?",
+                (fts_query, k),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
         return [
             Fact(id=r["id"], text=r["text"], kind=r["kind"],
                  tags=json.loads(r["tags"]), created_at=r["created_at"])
