@@ -1,40 +1,103 @@
+"""Real Nous Hermes Agent backend.
+
+Hermes Agent is CLI-first (not an HTTP daemon in its default config), so this
+backend shells out to `hermes chat -q "<prompt>" --provider <p> -m <model>`
+— same pattern as ClaudeCodeBackend and CodexBackend. The LLM-provider
+credentials used by Hermes live in `~/.hermes/.env` and `~/.hermes/config.yaml`
+(installed by the Hermes installer).
+
+Hermes gives you, as the primary orchestrator:
+  • persistent sessions with cross-session memory via FTS5 + Honcho
+  • the closed learning loop (skills self-create, agent-curated memory)
+  • unified LLM routing (xAI/Grok/OpenRouter/Nous/Anthropic/…) under one
+    provider switch
+  • the "always-on" behaviour the spec described
+
+This backend stays usable even when Hermes is down — runner exceptions
+surface as `ok=False` so the control-plane fall-through can continue.
+"""
 from __future__ import annotations
-import os, time
-from typing import Any
-import httpx
+import os, shutil, subprocess, time
+from typing import Callable
 from jarvis.orchestrator.agent import AgentRequest, AgentResult
 
-_DEFAULT_BASE_URL = "http://127.0.0.1:4500"
+HermesRunner = Callable[[list[str], str], subprocess.CompletedProcess]
+
+
+def _default_runner(argv: list[str], stdin_text: str) -> subprocess.CompletedProcess:
+    # Hermes CLI reads the query from -q, not stdin — but we still pass stdin_text
+    # as a fallback for future-proofing and to satisfy the contract shape we use
+    # everywhere else.
+    return subprocess.run(
+        argv, input=stdin_text, capture_output=True, text=True, timeout=600,
+    )
+
+
+def _require_live(runner: HermesRunner) -> HermesRunner:
+    if runner is _default_runner and os.environ.get("JARVIS_LIVE") != "1":
+        def blocked(argv: list[str], stdin_text: str) -> subprocess.CompletedProcess:
+            raise NotImplementedError(
+                "HermesBackend default runner is gated. Set JARVIS_LIVE=1 to shell "
+                "out to `hermes chat -q`, or inject runner= for tests."
+            )
+        return blocked
+    return runner
+
 
 class HermesBackend:
-    """Real Nous Hermes Agent backend (local daemon).
+    """Shells out to the Hermes Agent CLI installed at `hermes` (default).
 
-    - `base_url`: default 'http://127.0.0.1:4500' (the Hermes Agent CLI default).
-    - `session_id`: persistent session across calls (default 'jarvis-default').
-    - `client`: injectable for tests; live uses default.
-    - `bearer_token`: optional; Hermes Agent permits anonymous loopback by default.
-    - Default client path is gated by JARVIS_LIVE=1 to avoid accidental hits
-      against a mis-configured endpoint; injected clients bypass the gate.
+    - `cli_path`: override if `hermes` isn't on PATH (we look under `~/.local/bin/hermes`
+      as a fallback).
+    - `provider`: Hermes provider tag; `auto` lets Hermes pick by env/config.
+    - `model`: model name within the provider (Hermes drops the `openai-compatible/`
+      prefix when you pass `-m grok-4-latest`, for example).
+    - `runner`: injectable for tests.
     """
 
     name = "hermes"
-    capabilities = frozenset({"chat", "agentic", "memory", "voice"})
+    capabilities = frozenset({"chat", "agentic", "memory", "voice", "learning"})
 
     def __init__(
         self, *,
-        base_url: str = _DEFAULT_BASE_URL,
-        session_id: str = "jarvis-default",
-        bearer_token: str | None = None,
-        timeout_s: float = 120.0,
-        client: httpx.Client | None = None,
+        cli_path: str = "hermes",
+        provider: str = "auto",
+        model: str | None = None,
+        session_id: str | None = None,
+        timeout_s: float = 600.0,
+        runner: HermesRunner | None = None,
+        extra_flags: list[str] | None = None,
     ):
-        self.base_url = base_url.rstrip("/")
+        self.cli_path = cli_path
+        self.provider = provider
+        self.model = model
         self.session_id = session_id
-        self.bearer_token = bearer_token or os.environ.get("HERMES_BEARER_TOKEN")
         self.timeout_s = timeout_s
-        self._client = client
+        self._runner = runner or _default_runner
+        self._extra = list(extra_flags or [])
 
-    def _compose_content(self, req: AgentRequest) -> str:
+    def _resolve_cli(self) -> str:
+        p = shutil.which(self.cli_path)
+        if p:
+            return p
+        # Fallback: hermes installer puts it here on macOS/Linux
+        local = os.path.expanduser("~/.local/bin/hermes")
+        if os.path.isfile(local):
+            return local
+        return self.cli_path
+
+    def _argv(self, query: str) -> list[str]:
+        argv = [self._resolve_cli(), "chat", "-q", query]
+        if self.provider and self.provider != "auto":
+            argv += ["--provider", self.provider]
+        if self.model:
+            argv += ["-m", self.model]
+        if self.session_id:
+            argv += ["--resume", self.session_id]
+        argv += self._extra
+        return argv
+
+    def _compose_query(self, req: AgentRequest) -> str:
         parts: list[str] = []
         if req.skills:
             lines = ["Relevant skills:"]
@@ -49,77 +112,64 @@ class HermesBackend:
         parts.append(req.task)
         return "\n\n".join(parts)
 
-    def _client_or_default(self) -> httpx.Client:
-        if self._client is not None:
-            return self._client
-        if os.environ.get("JARVIS_LIVE") != "1":
-            raise NotImplementedError(
-                "HermesBackend default client is gated. Set JARVIS_LIVE=1 to hit "
-                "the local Hermes Agent daemon (default http://127.0.0.1:4500), "
-                "or inject client= for tests."
-            )
-        return httpx.Client(timeout=self.timeout_s)
-
-    def _extract_text(self, data: dict[str, Any]) -> str | None:
-        # Primary shape: {"response": {"content": "..."}}
-        resp = data.get("response") or {}
-        if isinstance(resp, dict):
-            c = resp.get("content")
-            if isinstance(c, str) and c:
-                return c
-        # Fallback: top-level "content"
-        c = data.get("content")
-        if isinstance(c, str) and c:
-            return c
-        return None
+    @staticmethod
+    def _extract_answer(stdout: str) -> str:
+        """Hermes chat prints 1-2 boxed panels — a startup banner and the
+        answer. Return the CONTENT OF THE LAST `╭─ ⚕ Hermes ─╮` box. If no
+        box markers are found, fall back to the body before the 'Resume this
+        session' footer.
+        """
+        lines = stdout.splitlines()
+        # Find all box spans: [(start_idx, end_idx), ...]
+        spans: list[tuple[int, int]] = []
+        start: int | None = None
+        for i, ln in enumerate(lines):
+            stripped = ln.strip()
+            if stripped.startswith("╭") and "Hermes" in stripped:
+                start = i
+            elif stripped.startswith("╰") and start is not None:
+                spans.append((start, i))
+                start = None
+        if spans:
+            s, e = spans[-1]   # last box = the answer
+            body_lines = [ln.strip(" │").rstrip() for ln in lines[s + 1 : e]]
+            joined = "\n".join(body_lines).strip()
+            if joined:
+                return joined
+        # Fallback: return everything before the 'Resume this session' footer
+        for i, ln in enumerate(lines):
+            if ln.startswith("Resume this session"):
+                tail = "\n".join(lines[:i]).strip()
+                return tail or stdout.strip()
+        return stdout.strip()
 
     def run(self, req: AgentRequest) -> AgentResult:
-        client = self._client_or_default()
-        owns_client = self._client is None
-        url = f"{self.base_url}/sessions/{self.session_id}/messages"
-        headers: dict[str, str] = {"Content-Type": "application/json"}
-        if self.bearer_token:
-            headers["Authorization"] = f"Bearer {self.bearer_token}"
-        payload = {
-            "content": self._compose_content(req),
-            "stream": False,
-        }
+        query = self._compose_query(req)
+        runner = _require_live(self._runner)
+        argv = self._argv(query)
         t0 = time.perf_counter()
         try:
-            try:
-                resp = client.post(url, headers=headers, json=payload)
-            except httpx.HTTPError as e:
-                return AgentResult(ok=False, reason=f"{type(e).__name__}: {e}",
-                                   latency_ms=int((time.perf_counter() - t0) * 1000))
-            latency_ms = int((time.perf_counter() - t0) * 1000)
-            if resp.status_code != 200:
-                try:
-                    err = resp.json().get("error")
-                    if isinstance(err, dict):
-                        err = err.get("message") or err.get("detail") or str(err)
-                except Exception:
-                    err = resp.text or ""
-                return AgentResult(
-                    ok=False,
-                    reason=f"{resp.status_code}: {err}".strip(),
-                    latency_ms=latency_ms,
-                )
-            try:
-                data: dict[str, Any] = resp.json()
-            except Exception as e:
-                return AgentResult(ok=False, reason=f"json parse: {e}",
-                                   latency_ms=latency_ms)
-            text = self._extract_text(data)
-            if not text:
-                return AgentResult(ok=False, reason="no content in response",
-                                   latency_ms=latency_ms)
-            used = ["hermes:session"]
-            usage = data.get("usage") or {}
-            if "output_tokens" in usage:
-                used.append(f"tokens:{usage['output_tokens']}")
-            return AgentResult(ok=True, output=text.strip(),
-                               used_tools=used, latency_ms=latency_ms)
-        finally:
-            if owns_client:
-                try: client.close()
-                except Exception: pass
+            cp = runner(argv, query)
+        except subprocess.TimeoutExpired:
+            return AgentResult(ok=False, reason="timeout",
+                               latency_ms=int((time.perf_counter() - t0) * 1000))
+        except FileNotFoundError as e:
+            return AgentResult(ok=False, reason=f"hermes CLI not found: {e}",
+                               latency_ms=int((time.perf_counter() - t0) * 1000))
+        except NotImplementedError:
+            raise
+        except Exception as e:
+            return AgentResult(ok=False, reason=f"{type(e).__name__}: {e}",
+                               latency_ms=int((time.perf_counter() - t0) * 1000))
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+        if cp.returncode != 0:
+            reason = (cp.stderr or "").strip() or f"exit code {cp.returncode}"
+            return AgentResult(ok=False, reason=reason, latency_ms=latency_ms)
+        answer = self._extract_answer(cp.stdout or "")
+        if not answer:
+            return AgentResult(ok=False, reason="empty Hermes output", latency_ms=latency_ms)
+        return AgentResult(
+            ok=True, output=answer,
+            used_tools=[f"hermes:{self.provider}" + (f":{self.model}" if self.model else "")],
+            latency_ms=latency_ms,
+        )

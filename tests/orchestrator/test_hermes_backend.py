@@ -1,115 +1,118 @@
-import json, os, pytest, httpx
+import os, subprocess, pytest
 from jarvis.orchestrator.agent import AgentRequest
 from jarvis.orchestrator.backends.hermes import HermesBackend
 
-def _req(task="hello") -> AgentRequest:
+
+def _req(task="hi") -> AgentRequest:
     return AgentRequest(task=task, context=[], skills=[], task_id="t1")
 
-def _mock(responder):
-    return httpx.Client(transport=httpx.MockTransport(responder))
 
-def test_success_parses_response_content():
-    captured = {}
-    def responder(req):
-        captured["url"] = str(req.url)
-        captured["body"] = json.loads(req.content.decode())
-        return httpx.Response(200, json={
-            "session_id": "jarvis-default",
-            "response": {"content": "hermes here", "tool_calls": []},
-            "usage": {"input_tokens": 10, "output_tokens": 5},
-        })
-    b = HermesBackend(client=_mock(responder))
-    r = b.run(_req(task="what's my name"))
-    assert r.ok is True and r.output == "hermes here"
-    assert "/sessions/jarvis-default/messages" in captured["url"]
-    assert captured["body"]["content"].endswith("what's my name")
-    assert captured["body"]["stream"] is False
+def _runner(stdout: str = "", stderr: str = "", returncode: int = 0):
+    def r(argv, stdin_text):
+        return subprocess.CompletedProcess(args=argv, returncode=returncode,
+                                           stdout=stdout, stderr=stderr)
+    return r
 
-def test_custom_session_id_used():
+
+def _boxed(answer: str) -> str:
+    """Mimic the Hermes chat CLI boxed panel."""
+    return (
+        "Query: hi\n"
+        "Initializing agent...\n"
+        "\n\n"
+        "╭─ ⚕ Hermes ───────────────────────────────────────╮\n"
+        f"    {answer}\n"
+        "╰──────────────────────────────────────────────────╯\n"
+        "\n"
+        "Resume this session with:\n"
+        "  hermes --resume 20260419_120000_abcdef\n"
+    )
+
+
+def test_success_extracts_boxed_answer():
+    b = HermesBackend(runner=_runner(stdout=_boxed("pong")))
+    r = b.run(_req())
+    assert r.ok is True and "pong" in r.output
+
+
+def test_multi_line_answer():
+    body = "line one\n    line two\n    line three"
+    b = HermesBackend(runner=_runner(stdout=_boxed(body)))
+    r = b.run(_req())
+    assert r.ok and "line one" in r.output and "line three" in r.output
+
+
+def test_nonzero_exit_is_failure():
+    b = HermesBackend(runner=_runner(stderr="config missing", returncode=1))
+    r = b.run(_req())
+    assert r.ok is False and "config missing" in (r.reason or "")
+
+
+def test_file_not_found_is_failure():
+    def missing(argv, stdin):
+        raise FileNotFoundError("no hermes CLI")
+    b = HermesBackend(runner=missing)
+    r = b.run(_req())
+    assert r.ok is False and "hermes CLI not found" in (r.reason or "")
+
+
+def test_provider_and_model_in_argv():
     captured = {}
-    def responder(req):
-        captured["url"] = str(req.url)
-        return httpx.Response(200, json={"response": {"content": "ok"}})
-    b = HermesBackend(client=_mock(responder), session_id="custom-session")
+    def r(argv, stdin):
+        captured["argv"] = argv
+        return subprocess.CompletedProcess(args=argv, returncode=0,
+                                           stdout=_boxed("ok"), stderr="")
+    b = HermesBackend(runner=r, provider="xai", model="grok-4-latest")
     b.run(_req())
-    assert "/sessions/custom-session/messages" in captured["url"]
+    assert "--provider" in captured["argv"] and "xai" in captured["argv"]
+    assert "-m" in captured["argv"] and "grok-4-latest" in captured["argv"]
+    assert "chat" in captured["argv"] and "-q" in captured["argv"]
 
-def test_non_200_is_failure():
-    def responder(req):
-        return httpx.Response(502, json={"error": "hermes daemon crashed"})
-    b = HermesBackend(client=_mock(responder))
-    r = b.run(_req())
-    assert r.ok is False and "502" in (r.reason or "")
 
-def test_connection_refused_is_failure():
-    def responder(req):
-        raise httpx.ConnectError("connection refused")
-    b = HermesBackend(client=_mock(responder))
-    r = b.run(_req())
-    assert r.ok is False
-    reason_l = (r.reason or "").lower()
-    assert "connection refused" in reason_l or "connecterror" in reason_l
-
-def test_missing_content_is_failure():
-    def responder(req):
-        return httpx.Response(200, json={"response": {}})
-    b = HermesBackend(client=_mock(responder))
-    r = b.run(_req())
-    assert r.ok is False and "no content" in (r.reason or "").lower()
-
-def test_bearer_token_when_set():
-    captured = {}
-    def responder(req):
-        captured["auth"] = req.headers.get("authorization", "")
-        return httpx.Response(200, json={"response": {"content": "ok"}})
-    b = HermesBackend(client=_mock(responder), bearer_token="t_abc")
-    b.run(_req())
-    assert captured["auth"] == "Bearer t_abc"
-
-def test_context_and_skills_in_content():
+def test_context_and_skills_in_query():
     from jarvis.memory.models import Fact, Recall
     from jarvis.orchestrator.agent import SkillMeta
     captured = {}
-    def responder(req):
-        captured["body"] = json.loads(req.content.decode())
-        return httpx.Response(200, json={"response": {"content": "ok"}})
-    b = HermesBackend(client=_mock(responder))
+    def r(argv, stdin):
+        captured["argv"] = argv
+        return subprocess.CompletedProcess(args=argv, returncode=0,
+                                           stdout=_boxed("ok"), stderr="")
     req = AgentRequest(
-        task="schedule my day",
+        task="schedule today",
         context=[Recall(fact=Fact(text="prefers mornings", kind="preference"),
                         score=0.9, source="semantic")],
-        skills=[SkillMeta(name="calendar", description="schedules events", triggers=["schedule"])],
+        skills=[SkillMeta(name="cal", description="calendar", triggers=["schedule"])],
         task_id="t1",
     )
-    b.run(req)
-    content = captured["body"]["content"]
-    assert "calendar" in content and "mornings" in content and "schedule my day" in content
+    HermesBackend(runner=r).run(req)
+    q = captured["argv"][captured["argv"].index("-q") + 1]
+    assert "cal" in q and "mornings" in q and "schedule today" in q
 
-def test_default_no_daemon_reachable_raises_helpfully(monkeypatch):
-    """Without JARVIS_LIVE AND no client injection, constructor allows live path
-    but the underlying connect will fail at runtime. Without JARVIS_LIVE=1,
-    we gate the default client path with a helpful NotImplementedError."""
+
+def test_empty_output_is_failure():
+    b = HermesBackend(runner=_runner(stdout=""))
+    r = b.run(_req())
+    assert r.ok is False and "empty" in (r.reason or "").lower()
+
+
+def test_default_runner_gated_when_not_live(monkeypatch):
     monkeypatch.delenv("JARVIS_LIVE", raising=False)
     b = HermesBackend()
     with pytest.raises(NotImplementedError) as exc:
         b.run(_req())
-    assert "JARVIS_LIVE" in str(exc.value) or "hermes" in str(exc.value).lower()
+    assert "JARVIS_LIVE" in str(exc.value)
+
 
 @pytest.mark.live
-def test_live_smoke_hermes():
-    import socket
-    os.environ["JARVIS_LIVE"] = "1"
-    try:
-        # probe for daemon
-        s = socket.socket(); s.settimeout(0.5)
-        try:
-            s.connect(("127.0.0.1", 4500))
-            s.close()
-        except OSError:
-            pytest.skip("hermes daemon not listening on 127.0.0.1:4500")
-        b = HermesBackend()
-        r = b.run(_req(task="Reply with just the word: pong"))
-        assert r.ok, r.reason
-        assert "pong" in r.output.lower()
-    finally:
-        os.environ.pop("JARVIS_LIVE", None)
+def test_live_smoke_hermes_cli():
+    if os.environ.get("JARVIS_LIVE") != "1":
+        pytest.skip("JARVIS_LIVE not set")
+    import shutil
+    if shutil.which("hermes") is None and not os.path.isfile(os.path.expanduser("~/.local/bin/hermes")):
+        pytest.skip("hermes CLI not installed")
+    if not os.environ.get("XAI_API_KEY") and not os.environ.get("ANTHROPIC_API_KEY"):
+        pytest.skip("no LLM provider credentials available")
+    b = HermesBackend(provider="xai", model="grok-4-latest")
+    r = b.run(_req(task="Reply with exactly one word: pong"))
+    assert r.ok, r.reason
+    assert "pong" in r.output.lower()

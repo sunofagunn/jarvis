@@ -40,9 +40,11 @@ backends:
     enabled: true               # XAI_API_KEY is in ~/.jarvis/.env
     model: grok-4-latest
   hermes:
-    enabled: false              # start the Hermes Agent daemon then flip to true
-    base_url: "http://127.0.0.1:4500"
-    session_id: "jarvis-default"
+    enabled: true                # PRIMARY orchestrator — Hermes CLI
+    cli_path: "hermes"           # falls back to ~/.local/bin/hermes
+    provider: "xai"              # auto | openrouter | nous | anthropic | xai | …
+    model: "grok-4-latest"       # pass -m to hermes chat
+    session_id: null             # null = new session each call (--resume otherwise)
   local_hermes:
     enabled: false              # flip on after `mlx_lm download NousResearch/Hermes-4-35B-A3B`
     model: "NousResearch/Hermes-4-35B-A3B"

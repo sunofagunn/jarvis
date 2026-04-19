@@ -68,12 +68,18 @@ def main() -> int:
         approval_timeout=300.0,
         ask_human_timeout=300.0,
     )
+    # Per the architecture plan, Hermes Agent is the PRIMARY orchestrator.
+    # It has persistent sessions, learning loop, built-in skills, and it
+    # natively delegates to Claude Code / Codex / OpenCode as tools.
+    # The Router sends unrouted prompts to Hermes by default; specialist
+    # routes (refactor→Claude Code, browser→Codex, news→Grok) are
+    # optimizations that bypass Hermes for clear one-shots.
     agents = {
-        "claude_code":  ClaudeCodeBackend(max_turns=3),
-        "codex":        CodexBackend(sandbox="read-only"),
-        "grok":         GrokBackend(),
-        "hermes":       HermesBackend(),
-        "local_hermes": LocalHermesBackend(),
+        "hermes":       HermesBackend(provider="xai", model="grok-4-latest"),  # PRIMARY
+        "claude_code":  ClaudeCodeBackend(max_turns=3),      # specialist: repo work
+        "codex":        CodexBackend(sandbox="read-only"),   # specialist: browser/desktop
+        "grok":         GrokBackend(),                        # specialist: live web
+        "local_hermes": LocalHermesBackend(),                # specialist: offline/private
     }
     skills = SkillRegistry(jarvis_dir / "skills"); skills.scan()
     orch = Orchestrator(
