@@ -1,0 +1,110 @@
+# Jarvis runtime config — created by initial live setup, 2026-04-19.
+# Everything here is optional; Jarvis picks sensible defaults when fields are missing.
+
+# --- Operating mode -----------------------------------------------------------
+# "confirm-everything" | "autonomous" — default starts safe.
+mode: confirm-everything
+
+# Safe mode for the Control Plane. True → writes are dry-runs. Flip via HUD.
+safe_mode: true
+
+# --- Paths --------------------------------------------------------------------
+paths:
+  state_db:      "~/.jarvis/state.db"
+  lance:         "~/.jarvis/lance"
+  vault:         "~/Obsidian/Jarvis"
+  replay:        "~/.jarvis/replay"
+  skills:        "~/.jarvis/skills"
+  voice_clips:   "~/.jarvis/voice/clips"
+  voice_profile: "~/.jarvis/voice/profile"
+  models:        "~/.jarvis/models"
+
+# --- Memory -------------------------------------------------------------------
+memory:
+  embedder: fake         # "mlx" | "api" | "fake"   (bge-m3 via MLX once you download it)
+  mlx_model: "BAAI/bge-m3"
+
+# --- Orchestrator backends ----------------------------------------------------
+# Only list the ones you want the router to consider. Set JARVIS_LIVE=1 to
+# allow CLI / HTTP paths.
+backends:
+  claude_code:
+    enabled: true
+    cli_path: claude
+    max_turns: 4
+  codex:
+    enabled: true
+    cli_path: codex
+    sandbox: read-only          # read-only | workspace-write | danger-full-access
+  grok:
+    enabled: false              # set XAI_API_KEY then flip to true
+    model: grok-4-latest
+  hermes:
+    enabled: false              # start the Hermes Agent daemon then flip to true
+    base_url: "http://127.0.0.1:4500"
+    session_id: "jarvis-default"
+  local_hermes:
+    enabled: false              # flip on after `mlx_lm download NousResearch/Hermes-4-35B-A3B`
+    model: "NousResearch/Hermes-4-35B-A3B"
+    max_tokens: 1024
+
+# --- Voice layer --------------------------------------------------------------
+voice:
+  stt:
+    engine: whisper              # "whisper" | "fake"
+    model: base.en               # base.en | small.en | medium.en | large-v3
+    language: null               # null = auto-detect
+  tts:
+    engine: xtts                 # "xtts" | "fake" | "say"
+    model: tts_models/multilingual/multi-dataset/xtts_v2
+    language: en
+  mic:
+    engine: sounddevice          # "sounddevice" | "fake"
+    sample_rate: 16000
+    vad_aggressiveness: 2        # 0-3, higher = more restrictive
+  reinforce:
+    top_n: 30
+    min_snr_db: 10.0
+    min_vad_ratio: 0.6
+
+# --- Control plane ------------------------------------------------------------
+control:
+  ax:
+    engine: pyobjc               # "pyobjc" | "fake"
+    depth_limit: 3
+  applescript:
+    timeout_s: 10.0
+  omniparser:
+    engine: disabled             # enable after weights in paths.models/omniparser-v2
+  browser:
+    engine: browser-use          # "browser-use" | "fake"
+    headless: true
+
+# --- HUD ----------------------------------------------------------------------
+hud:
+  ws_port: 4521
+  window_level: screenSaver
+  opacity_active: 0.95
+  opacity_idle:   0.35
+  fade_after_s: 4.0
+
+# --- Escalation ---------------------------------------------------------------
+escalation:
+  afk_threshold_s: 60
+  ntfy:
+    enabled: false               # flip on after you pick a topic
+    base_url: "https://ntfy.sh"
+    topic: "jarvis-replace-me"
+
+# --- Approval gating ----------------------------------------------------------
+approvals:
+  approval_timeout_s: 300        # 5 min
+  ask_human_timeout_s: 300
+  risky_tools:
+    - control.click
+    - control.type_text
+    - control.press
+    - control.open_app
+    - control.browser.navigate
+    - control.browser.click
+    - control.browser.type
