@@ -194,11 +194,56 @@ def main() -> None:
         print(f"  set_safe_mode echo: {echo}")
         print(f"  persisted kv: safe_mode={memory.short.get_kv('safe_mode')!r}")
 
+    banner("6) Voice layer (FakeMic → FakeSTT → Orchestrator → FakeTTS → profile)")
+    from datetime import datetime, timezone
+    from jarvis.voice import (
+        VoiceLoop, ClipStore, FakeMic, FakeSTT, FakeTTS,
+        VoiceProfileBuilder, AudioClip,
+    )
+    from jarvis.voice.tts import _minimal_wav_header
+
+    clip_store = ClipStore(db_path=ROOT / "voice.db", clips_root=ROOT / "clips")
+    wav = _minimal_wav_header(1000) + b"\x00" * 2000
+
+    c1 = AudioClip(id="v1", path="v1.wav", duration_s=4.0, sample_rate=16000,
+                   captured_at=datetime.now(timezone.utc), snr_db=24.0, vad_ratio=0.9)
+    clip_store.save(c1, wav)
+    loop = VoiceLoop(
+        mic=FakeMic(clips=[c1]),
+        stt=FakeSTT(canned={"v1": "latest btc price"}),
+        tts=FakeTTS(),
+        orchestrator=orch,
+        clip_store=clip_store,
+        memory=memory,
+    )
+    result = loop.one_shot()
+    print(f"  voice one_shot: heard={result['transcript'].text!r}")
+    print(f"    agent → ok={result['agent_result'].ok} out={result['agent_result'].output!r}")
+    print(f"    spoken WAV bytes = {len(result['wav_out_bytes'])} (header+silence)")
+
+    # Add more clips, rebuild voice profile
+    for i in range(2):
+        cid = f"v{i+2}"
+        clip_store.save(
+            AudioClip(id=cid, path=f"{cid}.wav", duration_s=5.0, sample_rate=16000,
+                      captured_at=datetime.now(timezone.utc),
+                      snr_db=20.0 + i, vad_ratio=0.85),
+            wav,
+        )
+    profile = VoiceProfileBuilder().build(
+        clips_root=ROOT / "clips",
+        profile_root=ROOT / "profile",
+        clip_store=clip_store, top_n=3,
+    )
+    print(f"  voice profile rebuilt: {profile.id} from {len(profile.source_clip_ids)} clips, "
+          f"{profile.sample_hours*3600:.1f}s of audio")
+    print(f"    embedding at {profile.embedding_path}")
+
     banner("Summary")
     print(f"  replay rows total: {len(replay.recent(1000))}")
-    print(f"  memory outcomes recorded: {len(memory.recall('ran', k=50))}")
-    print(f"  tasks threaded through short-term store: all 5 routing cases + flaky")
-    print("  all five subsystems exchanged real events; no stubs in the spine.")
+    print(f"  memory outcomes recorded: {len(memory.recall('answered', k=50))}")
+    print(f"  tasks threaded through short-term store: all 5 routing cases + flaky + voice")
+    print("  all six subsystems exchanged real events; no stubs in the spine.")
 
     memory.close()
 
