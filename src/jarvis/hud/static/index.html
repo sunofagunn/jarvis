@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis</title>
+<style>
+  :root {
+    --bg: #0b0b0c;
+    --panel: #111114;
+    --edge: #1c1c22;
+    --text: #e7e7ea;
+    --dim:  #8c8c94;
+    --accent: #ff6b00;
+    --accent-2: #c47dff;
+    --green: #7ee26d;
+    --red: #ff6868;
+    --shadow: 0 1px 0 #222 inset, 0 0 0 1px var(--edge);
+    --radius: 12px;
+  }
+  html,body { background: var(--bg); color: var(--text); margin: 0; height: 100%;
+              font-family: -apple-system, ui-sans-serif, "SF Pro Display", Inter, sans-serif; }
+  body { display: grid; grid-template-columns: 260px 1fr 300px; height: 100vh; overflow: hidden; }
+  aside.left, aside.right { background: var(--panel); border: 1px solid var(--edge);
+                            padding: 14px; overflow-y: auto; }
+  aside.left  { border-left: none; }
+  aside.right { border-right: none; }
+  main { display: grid; grid-template-rows: 1fr auto; overflow: hidden; }
+
+  h1 { font-size: 14px; font-weight: 500; margin: 0 0 12px;
+       color: var(--dim); text-transform: uppercase; letter-spacing: 0.08em; }
+  h2 { font-size: 12px; color: var(--dim); text-transform: uppercase;
+       letter-spacing: 0.08em; font-weight: 500; margin: 18px 0 6px; }
+
+  /* Header strip */
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+           border-bottom: 1px solid var(--edge); background: var(--panel); }
+  header .brand { font-weight: 600; letter-spacing: 0.04em; color: var(--text); }
+  header .brand::before { content: "✦ "; color: var(--accent); }
+  header .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  header .dot.connected { background: var(--green); }
+  header .status { color: var(--dim); font-size: 12px; }
+  header .spacer { flex: 1; }
+  header .mode { padding: 4px 10px; border-radius: 999px;
+                 font-size: 11px; letter-spacing: 0.04em;
+                 background: #3a240e; color: #ffab63; }
+  header .mode.autonomous { background: #24301e; color: var(--green); }
+  header .safe { padding: 4px 10px; border-radius: 999px; font-size: 11px;
+                 background: #24301e; color: var(--green); }
+  header .safe.live { background: #3a1414; color: var(--red); }
+
+  /* Chat stream */
+  #chat { padding: 20px 24px 8px; overflow-y: auto; scroll-behavior: smooth; }
+  .msg { max-width: 740px; margin: 0 auto 14px; }
+  .msg .who { font-size: 11px; color: var(--dim); text-transform: uppercase;
+              letter-spacing: 0.08em; margin-bottom: 4px; }
+  .msg.user .who { color: var(--accent-2); }
+  .msg.agent .who { color: var(--accent); }
+  .msg.sys .who { color: var(--dim); }
+  .msg .body { line-height: 1.45; font-size: 14px; white-space: pre-wrap; }
+  .msg.sys .body { color: var(--dim); font-size: 12px; font-style: italic; }
+
+  /* Composer */
+  form { padding: 12px 24px 18px; border-top: 1px solid var(--edge); background: var(--panel); }
+  form .row { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; }
+  textarea { flex: 1; resize: none; min-height: 48px; max-height: 200px;
+             background: var(--bg); color: var(--text); border: 1px solid var(--edge);
+             border-radius: var(--radius); padding: 12px 14px; font-size: 14px;
+             font-family: inherit; outline: none; }
+  textarea:focus { border-color: var(--accent); }
+  button { background: var(--accent); color: #1a1000; border: 0; cursor: pointer;
+           padding: 0 16px; border-radius: var(--radius); font-weight: 600; font-size: 13px;
+           letter-spacing: 0.02em; }
+  button:hover { background: #ff7e1a; }
+  button.ghost { background: transparent; color: var(--dim); border: 1px solid var(--edge); }
+  button.ghost:hover { color: var(--text); border-color: var(--accent); }
+
+  /* Approval card */
+  .approval, .ask-human { background: var(--panel); border: 1px solid var(--accent);
+                          border-radius: var(--radius); padding: 12px;
+                          margin: 8px 0; box-shadow: 0 0 0 1px var(--accent) inset; }
+  .ask-human { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) inset; }
+  .approval .title, .ask-human .title {
+      font-weight: 600; margin-bottom: 4px; }
+  .approval .tool, .ask-human .msg-text {
+      font-size: 12px; color: var(--dim); margin-bottom: 6px; word-break: break-all; }
+  .approval .actions, .ask-human .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .approval button.approve { background: var(--green); color: #0a1a04; }
+  .approval button.deny { background: var(--red); color: #1a0404; }
+  .ask-human input {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--edge); border-radius: 8px;
+      padding: 8px 10px; font-size: 13px; margin-bottom: 6px; outline: none;
+      box-sizing: border-box;
+  }
+
+  /* Replay list */
+  .replay-row { display: flex; font-size: 11px; gap: 6px;
+                padding: 6px 8px; border-bottom: 1px dashed var(--edge); }
+  .replay-row .tool { color: var(--accent-2); flex: 1; word-break: break-all; }
+  .replay-row .ok { color: var(--green); }
+  .replay-row .err { color: var(--red); }
+  .replay-row .lat { color: var(--dim); }
+
+  /* Safe-mode hold */
+  .safe-toggle { display: flex; align-items: center; gap: 8px;
+                 padding: 10px 12px; border: 1px solid var(--edge);
+                 border-radius: var(--radius); cursor: pointer;
+                 user-select: none; font-size: 12px; color: var(--dim);
+                 margin: 10px 0; }
+  .safe-toggle.live { color: var(--red); border-color: var(--red); }
+  .safe-toggle .fill { flex: 1; height: 3px; background: var(--edge);
+                       border-radius: 2px; overflow: hidden; }
+  .safe-toggle .fill > span { display: block; width: 0%; height: 100%;
+                               background: var(--red); transition: width 60ms linear; }
+
+  aside.left p, aside.right p { font-size: 12px; color: var(--dim); margin: 6px 0; }
+  aside small { color: var(--dim); font-size: 11px; }
+  code { font-family: ui-monospace, "SF Mono", monospace; font-size: 11px;
+         background: var(--bg); padding: 1px 5px; border-radius: 4px; color: var(--accent); }
+</style>
+</head>
+<body>
+
+<aside class="left">
+  <h1>Jarvis</h1>
+  <p>Local-first AI assistant.<br>All prompts flow through memory → router → agent → verifier → replay.</p>
+
+  <h2>Mode</h2>
+  <div id="mode-buttons" style="display:flex; gap:6px;">
+    <button class="ghost" data-mode="confirm-everything">Confirm</button>
+    <button class="ghost" data-mode="autonomous">Autonomous</button>
+  </div>
+
+  <h2>Safe mode</h2>
+  <div id="safe-toggle" class="safe-toggle" title="Hold for 3 seconds to flip">
+    <span id="safe-label">SAFE — dry-runs</span>
+    <div class="fill"><span id="safe-fill"></span></div>
+  </div>
+  <small>Hold 3s to go LIVE. Click to return to SAFE.</small>
+
+  <h2>Recent actions</h2>
+  <div id="replay-list"></div>
+</aside>
+
+<main>
+  <header>
+    <span class="brand">Jarvis</span>
+    <span class="dot" id="conn-dot"></span>
+    <span class="status" id="conn-status">connecting…</span>
+    <span class="spacer"></span>
+    <span class="mode" id="mode-pill">confirm-everything</span>
+    <span class="safe" id="safe-pill">SAFE</span>
+  </header>
+
+  <div id="chat"></div>
+
+  <form id="composer">
+    <div class="row">
+      <textarea id="input" placeholder="Ask Jarvis…  (⌘+Enter to send)"
+                rows="1" autofocus></textarea>
+      <button type="submit">Send</button>
+    </div>
+  </form>
+</main>
+
+<aside class="right">
+  <h1>Now</h1>
+  <p id="now-doing">idle</p>
+
+  <h2>Pending</h2>
+  <div id="pending"></div>
+
+  <h2>Voice</h2>
+  <p>Cloned voice:&nbsp;<span id="voice-status">—</span></p>
+  <button class="ghost" id="voice-test">Speak a test line</button>
+</aside>
+
+<script>
+(() => {
+  const WS_URL = (() => {
+    const host = location.hostname || "127.0.0.1";
+    const port = location.port || "4521";
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${host}:${port}/ws`;
+  })();
+
+  const $ = (id) => document.getElementById(id);
+  const chat = $("chat");
+  const replay = $("replay-list");
+  const pending = $("pending");
+  const nowDoing = $("now-doing");
+  const connDot = $("conn-dot");
+  const connStatus = $("conn-status");
+  const modePill = $("mode-pill");
+  const safePill = $("safe-pill");
+  const safeToggle = $("safe-toggle");
+  const safeLabel = $("safe-label");
+  const safeFill = $("safe-fill");
+
+  let ws = null;
+  let safeMode = true;
+  let mode = "confirm-everything";
+
+  function addMsg(who, text, cls = "") {
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    el.innerHTML = `<div class="who">${who}</div><div class="body"></div>`;
+    el.querySelector(".body").textContent = text;
+    chat.appendChild(el);
+    chat.scrollTop = chat.scrollHeight;
+    return el;
+  }
+  function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+  function renderReplayRow(r) {
+    const row = document.createElement("div");
+    row.className = "replay-row";
+    row.innerHTML = `
+      <span class="${r.ok ? 'ok' : 'err'}">${r.ok ? '✓' : '✗'}</span>
+      <span class="tool">${r.tool}</span>
+      <span class="lat">${r.latency_ms}ms</span>`;
+    return row;
+  }
+  function renderApproval(evt) {
+    const card = document.createElement("div");
+    card.className = "approval";
+    card.dataset.id = evt.id;
+    card.innerHTML = `
+      <div class="title">Approve: ${evt.tool}</div>
+      <div class="tool">${JSON.stringify(evt.input).slice(0,200)}</div>
+      <div class="actions">
+        <button class="approve">Approve</button>
+        <button class="deny">Deny</button>
+      </div>`;
+    card.querySelector(".approve").onclick = () => {
+      send({ type: "approve", id: evt.id, approved: true });
+      card.remove();
+    };
+    card.querySelector(".deny").onclick = () => {
+      send({ type: "approve", id: evt.id, approved: false });
+      card.remove();
+    };
+    return card;
+  }
+  function renderAskHuman(evt) {
+    const card = document.createElement("div");
+    card.className = "ask-human";
+    card.dataset.id = evt.id;
+    card.innerHTML = `
+      <div class="title">Need your input</div>
+      <div class="msg-text">${evt.message}</div>
+      <input placeholder="your answer…">
+      <div class="actions">
+        <button class="approve">Send</button>
+      </div>`;
+    const input = card.querySelector("input");
+    const submit = () => {
+      send({ type: "reply", id: evt.id, payload: { ok: true, text: input.value } });
+      card.remove();
+    };
+    card.querySelector(".approve").onclick = submit;
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+    return card;
+  }
+
+  function connect() {
+    connStatus.textContent = "connecting…";
+    try { ws = new WebSocket(WS_URL); } catch (e) {
+      connStatus.textContent = "ws error: " + e.message; return;
+    }
+    ws.onopen = () => {
+      connDot.classList.add("connected");
+      connStatus.textContent = "connected";
+      send({ type: "get_replay", n: 10 });
+    };
+    ws.onclose = () => {
+      connDot.classList.remove("connected");
+      connStatus.textContent = "disconnected — retrying…";
+      setTimeout(connect, 1200);
+    };
+    ws.onerror = () => { /* onclose will retry */ };
+    ws.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === "hello") {
+        addMsg("jarvis", "Hello. I am live. Type below or hold the mic hotkey.", "sys");
+      } else if (m.type === "task_started") {
+        nowDoing.textContent = m.prompt || "(working)";
+      } else if (m.type === "task_ended") {
+        nowDoing.textContent = "idle";
+        addMsg("jarvis", m.output || (m.ok ? "(done)" : "(failed)"), "agent");
+      } else if (m.type === "tool_call") {
+        replay.prepend(renderReplayRow(m));
+        while (replay.children.length > 12) replay.lastChild.remove();
+      } else if (m.type === "approval_request") {
+        pending.appendChild(renderApproval(m));
+      } else if (m.type === "ask_human") {
+        pending.appendChild(renderAskHuman(m));
+      } else if (m.type === "mode_changed") {
+        mode = m.mode; modePill.textContent = m.mode;
+        modePill.classList.toggle("autonomous", m.mode === "autonomous");
+      } else if (m.type === "safe_mode_changed") {
+        safeMode = m.safe_mode;
+        safePill.textContent = safeMode ? "SAFE" : "LIVE";
+        safePill.classList.toggle("live", !safeMode);
+        safeToggle.classList.toggle("live", !safeMode);
+        safeLabel.textContent = safeMode ? "SAFE — dry-runs" : "LIVE — real actions";
+      } else if (m.type === "replay_tail") {
+        replay.innerHTML = "";
+        (m.rows || []).forEach(r => replay.appendChild(renderReplayRow(r)));
+      }
+    };
+  }
+
+  // Composer
+  const form = $("composer");
+  const input = $("input");
+  input.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { form.requestSubmit(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault(); form.requestSubmit();
+    }
+  });
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    addMsg("you", text, "user");
+    send({ type: "prompt", text });
+    input.value = "";
+  };
+
+  // Mode buttons
+  document.querySelectorAll("#mode-buttons button").forEach(b => {
+    b.onclick = () => send({ type: "set_mode", mode: b.dataset.mode });
+  });
+
+  // Safe toggle — hold 3s to go live, click to go safe
+  let pressTimer = null; let startedAt = 0;
+  safeToggle.addEventListener("mousedown", () => {
+    if (!safeMode) { // click-to-return-to-safe
+      send({ type: "set_safe_mode", safe_mode: true });
+      return;
+    }
+    startedAt = Date.now();
+    pressTimer = setInterval(() => {
+      const pct = Math.min(100, (Date.now() - startedAt) / 30); // 3 seconds = 3000ms
+      safeFill.style.width = pct + "%";
+      if (pct >= 100) {
+        clearInterval(pressTimer); pressTimer = null;
+        safeFill.style.width = "0%";
+        send({ type: "set_safe_mode", safe_mode: false });
+      }
+    }, 30);
+  });
+  const cancelHold = () => { if (pressTimer) { clearInterval(pressTimer); pressTimer = null; safeFill.style.width = "0%"; } };
+  safeToggle.addEventListener("mouseup", cancelHold);
+  safeToggle.addEventListener("mouseleave", cancelHold);
+
+  // Voice test
+  $("voice-test").onclick = () => {
+    send({ type: "prompt", text: "Say: the time is now, and all systems are nominal." });
+  };
+
+  // Check if voice profile exists via a light probe
+  (async () => {
+    const r = await fetch("/api/voice-status").catch(() => null);
+    if (r && r.ok) {
+      const d = await r.json();
+      $("voice-status").textContent = d.cloned ? "cloned ✓" : "default";
+    }
+  })();
+
+  connect();
+})();
+</script>
+</body>
+</html>

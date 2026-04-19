@@ -37,7 +37,7 @@ backends:
     cli_path: codex
     sandbox: read-only          # read-only | workspace-write | danger-full-access
   grok:
-    enabled: false              # set XAI_API_KEY then flip to true
+    enabled: true               # XAI_API_KEY is in ~/.jarvis/.env
     model: grok-4-latest
   hermes:
     enabled: false              # start the Hermes Agent daemon then flip to true
@@ -55,9 +55,10 @@ voice:
     model: base.en               # base.en | small.en | medium.en | large-v3
     language: null               # null = auto-detect
   tts:
-    engine: xtts                 # "xtts" | "fake" | "say"
+    engine: xtts                 # "xtts" (cloned voice) | "say" (macOS fallback) | "fake"
     model: tts_models/multilingual/multi-dataset/xtts_v2
     language: en
+    reference_path: "~/.jarvis/voice/profile/reference.wav"   # created by enroll_voice.py
   mic:
     engine: sounddevice          # "sounddevice" | "fake"
     sample_rate: 16000
