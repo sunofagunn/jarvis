@@ -2,13 +2,13 @@
 import pytest
 from jarvis.orchestrator.agent import AgentRequest
 from jarvis.orchestrator.backends.hermes import HermesBackend
-from jarvis.orchestrator.backends.codex import CodexBackend
 from jarvis.orchestrator.backends.grok import GrokBackend
 from jarvis.orchestrator.backends.local_hermes import LocalHermesBackend
 from jarvis.orchestrator.backends.claude_code import ClaudeCodeBackend
+from jarvis.orchestrator.backends.codex import CodexBackend
 
-STUBS = [HermesBackend, CodexBackend, GrokBackend, LocalHermesBackend]
-ALL = STUBS + [ClaudeCodeBackend]
+STUBS = [HermesBackend, GrokBackend, LocalHermesBackend]
+ALL = STUBS + [ClaudeCodeBackend, CodexBackend]
 
 @pytest.mark.parametrize("cls", ALL)
 def test_backend_has_name_and_caps(cls):
@@ -27,9 +27,15 @@ def test_stub_raises_helpful_notimplemented(cls):
                ("configure", "api key", "daemon", "cli", "url", "replace this stub"))
 
 def test_claude_code_is_no_longer_a_stub(monkeypatch):
-    """Claude Code is real now — default-runner path is gated by JARVIS_LIVE."""
     monkeypatch.delenv("JARVIS_LIVE", raising=False)
     b = ClaudeCodeBackend()
+    with pytest.raises(NotImplementedError) as exc:
+        b.run(AgentRequest(task="x", context=[], skills=[], task_id="t"))
+    assert "JARVIS_LIVE" in str(exc.value)
+
+def test_codex_is_no_longer_a_stub(monkeypatch):
+    monkeypatch.delenv("JARVIS_LIVE", raising=False)
+    b = CodexBackend()
     with pytest.raises(NotImplementedError) as exc:
         b.run(AgentRequest(task="x", context=[], skills=[], task_id="t"))
     assert "JARVIS_LIVE" in str(exc.value)
