@@ -2,13 +2,13 @@
 import pytest
 from jarvis.orchestrator.agent import AgentRequest
 from jarvis.orchestrator.backends.hermes import HermesBackend
-from jarvis.orchestrator.backends.grok import GrokBackend
 from jarvis.orchestrator.backends.local_hermes import LocalHermesBackend
 from jarvis.orchestrator.backends.claude_code import ClaudeCodeBackend
 from jarvis.orchestrator.backends.codex import CodexBackend
+from jarvis.orchestrator.backends.grok import GrokBackend
 
-STUBS = [HermesBackend, GrokBackend, LocalHermesBackend]
-ALL = STUBS + [ClaudeCodeBackend, CodexBackend]
+STUBS = [HermesBackend, LocalHermesBackend]
+ALL = STUBS + [ClaudeCodeBackend, CodexBackend, GrokBackend]
 
 @pytest.mark.parametrize("cls", ALL)
 def test_backend_has_name_and_caps(cls):
@@ -39,3 +39,10 @@ def test_codex_is_no_longer_a_stub(monkeypatch):
     with pytest.raises(NotImplementedError) as exc:
         b.run(AgentRequest(task="x", context=[], skills=[], task_id="t"))
     assert "JARVIS_LIVE" in str(exc.value)
+
+def test_grok_is_no_longer_a_stub(monkeypatch):
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    b = GrokBackend()
+    with pytest.raises(NotImplementedError) as exc:
+        b.run(AgentRequest(task="x", context=[], skills=[], task_id="t"))
+    assert "XAI_API_KEY" in str(exc.value)
