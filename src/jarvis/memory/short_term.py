@@ -1,5 +1,5 @@
 from __future__ import annotations
-import json, sqlite3, time
+import json, sqlite3, threading, time
 from pathlib import Path
 from jarvis.memory.models import Fact, TaskHandle
 
@@ -49,53 +49,62 @@ class ShortTermStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path, isolation_level=None)
+        self.conn = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self._lock = threading.Lock()
         self.conn.executescript(SCHEMA)
 
     def close(self) -> None:
-        self.conn.close()
+        with self._lock:
+            self.conn.close()
 
     # kv
     def set_kv(self, k: str, v: str) -> None:
-        self.conn.execute("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
+        with self._lock:
+            self.conn.execute("INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
 
     def get_kv(self, k: str) -> str | None:
-        row = self.conn.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+        with self._lock:
+            row = self.conn.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
         return row["v"] if row else None
 
     # tasks
     def save_task(self, t: TaskHandle) -> None:
-        self.conn.execute(
-            "INSERT INTO tasks(task_id,data,updated) VALUES(?,?,?) "
-            "ON CONFLICT(task_id) DO UPDATE SET data=excluded.data, updated=excluded.updated",
-            (t.task_id, t.model_dump_json(), time.time()),
-        )
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO tasks(task_id,data,updated) VALUES(?,?,?) "
+                "ON CONFLICT(task_id) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+                (t.task_id, t.model_dump_json(), time.time()),
+            )
 
     def load_task(self, task_id: str) -> TaskHandle | None:
-        row = self.conn.execute("SELECT data FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+        with self._lock:
+            row = self.conn.execute("SELECT data FROM tasks WHERE task_id=?", (task_id,)).fetchone()
         return TaskHandle.model_validate_json(row["data"]) if row else None
 
     # tool calls
     def log_tool_call(self, task_id, tool, input_, output, ok: bool, latency_ms: int) -> None:
-        self.conn.execute(
-            "INSERT INTO tool_calls(task_id,ts,tool,input,output,ok,latency_ms) VALUES(?,?,?,?,?,?,?)",
-            (task_id, time.time(), tool, json.dumps(input_), json.dumps(output), int(ok), latency_ms),
-        )
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO tool_calls(task_id,ts,tool,input,output,ok,latency_ms) VALUES(?,?,?,?,?,?,?)",
+                (task_id, time.time(), tool, json.dumps(input_), json.dumps(output), int(ok), latency_ms),
+            )
 
     def recent_tool_calls(self, task_id: str, limit: int = 50) -> list[dict]:
-        rows = self.conn.execute(
-            "SELECT tool,input,output,ok,latency_ms,ts FROM tool_calls WHERE task_id=? ORDER BY ts DESC LIMIT ?",
-            (task_id, limit),
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT tool,input,output,ok,latency_ms,ts FROM tool_calls WHERE task_id=? ORDER BY ts DESC LIMIT ?",
+                (task_id, limit),
+            ).fetchall()
         return [dict(r) for r in rows]
 
     # facts + FTS
     def index_fact(self, f: Fact) -> None:
-        self.conn.execute(
-            "INSERT OR REPLACE INTO facts(id,text,kind,tags,created_at) VALUES(?,?,?,?,?)",
-            (f.id, f.text, f.kind, json.dumps(f.tags), f.created_at.isoformat()),
-        )
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO facts(id,text,kind,tags,created_at) VALUES(?,?,?,?,?)",
+                (f.id, f.text, f.kind, json.dumps(f.tags), f.created_at.isoformat()),
+            )
 
     def search_fts(self, query: str, k: int = 8) -> list[Fact]:
         # FTS5 treats many characters as special syntax; coerce the query into
@@ -109,12 +118,13 @@ class ShortTermStore:
             return []
         fts_query = " OR ".join(tokens)
         try:
-            rows = self.conn.execute(
-                "SELECT f.id,f.text,f.kind,f.tags,f.created_at "
-                "FROM facts_fts JOIN facts f ON f.rowid = facts_fts.rowid "
-                "WHERE facts_fts MATCH ? LIMIT ?",
-                (fts_query, k),
-            ).fetchall()
+            with self._lock:
+                rows = self.conn.execute(
+                    "SELECT f.id,f.text,f.kind,f.tags,f.created_at "
+                    "FROM facts_fts JOIN facts f ON f.rowid = facts_fts.rowid "
+                    "WHERE facts_fts MATCH ? LIMIT ?",
+                    (fts_query, k),
+                ).fetchall()
         except sqlite3.OperationalError:
             return []
         return [
