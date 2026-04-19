@@ -18,6 +18,16 @@ dependencies = [
 mlx = ["mlx>=0.18", "mlx-embeddings>=0.0.3"]
 macos = ["pyobjc-framework-Quartz>=10"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-benchmark>=4"]
+voice = [
+  "faster-whisper>=1.0",
+  "TTS>=0.22",
+  "sounddevice>=0.4",
+  "webrtcvad-wheels>=2.0.14",
+]
+browser = [
+  "browser-use>=0.1",
+  "playwright>=1.47",
+]
 
 [project.scripts]
 jarvis-memory = "jarvis.memory.cli:main"
