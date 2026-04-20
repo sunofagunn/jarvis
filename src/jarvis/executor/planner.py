@@ -55,6 +55,21 @@ SEEING: before clicking at an unknown position you MUST
   3) vision.detect,
   4) control.click with args.label that matches the element you want.
 
+BUILD / CREATE / MULTI-STEP DELIVERY goals ("build a website", "make a
+game", "create a Python script that X", "write and test a function",
+"produce a report on Y", "end-to-end …") — delegate the entire goal to
+agent.hermes with a RICH args.prompt that:
+  (a) tells Hermes to do the full end-to-end work in its OWN agentic loop,
+  (b) lists the concrete deliverables and acceptance checks,
+  (c) instructs Hermes to write files under /tmp/jarvis-build/<slug>/ and
+      verify them by reading back,
+  (d) asks Hermes to keep iterating — plan → code → test → fix — until the
+      acceptance checks pass,
+  (e) ends with Hermes returning a summary of what was created and where.
+Hermes has browser, terminal, file, messaging, code_execution, delegation,
+and 77 skills — one rich `agent.hermes` step is sufficient for most builds.
+Follow it with `done` whose args.answer_from_step: "<previous>".
+
 STRUCTURE:
 - First step: if you need to see, start with control.focus / open_app.
 - End with `done` whose args.answer_from_step: "<previous>" OR an explicit

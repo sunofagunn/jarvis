@@ -125,6 +125,14 @@ class HermesBackend:
         return "\n\n".join(parts)
 
     @staticmethod
+    def _extract_session_id(stdout: str) -> str | None:
+        """Hermes prints 'Resume this session with: hermes --resume <id>'.
+        Pull the id out so we can continue the same session on the next turn."""
+        import re
+        m = re.search(r"hermes --resume\s+(\S+)", stdout or "")
+        return m.group(1) if m else None
+
+    @staticmethod
     def _extract_answer(stdout: str) -> str:
         """Hermes chat prints 1-2 boxed panels — a startup banner and the
         answer. Return the CONTENT OF THE LAST `╭─ ⚕ Hermes ─╮` box. If no
@@ -190,8 +198,11 @@ class HermesBackend:
                       or f"exit code {cp.returncode}")
             return AgentResult(ok=False, reason=reason[:500], latency_ms=latency_ms)
         answer = self._extract_answer(cp.stdout or "")
+        # Parse + store the session id so a subsequent call can continue it.
+        sid = self._extract_session_id(cp.stdout or "")
+        if sid:
+            self.session_id = sid
         if not answer:
-            # Surface a bit of stderr/stdout if the extractor came back empty
             hint = ""
             if cp.stderr:
                 hint = f" stderr: {cp.stderr.strip()[:200]}"
@@ -199,8 +210,9 @@ class HermesBackend:
                 hint = f" stdout: {cp.stdout.strip()[:200]}"
             return AgentResult(ok=False, reason=f"empty Hermes output.{hint}",
                                latency_ms=latency_ms)
+        tools = [f"hermes:{self.provider}" + (f":{self.model}" if self.model else "")]
+        if sid:
+            tools.append(f"session:{sid}")
         return AgentResult(
-            ok=True, output=answer,
-            used_tools=[f"hermes:{self.provider}" + (f":{self.model}" if self.model else "")],
-            latency_ms=latency_ms,
+            ok=True, output=answer, used_tools=tools, latency_ms=latency_ms,
         )

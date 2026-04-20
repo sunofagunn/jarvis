@@ -101,8 +101,29 @@ class MultiStepExecutor:
                     pass
 
             if step.tool == "done":
+                answer = _coerce_answer(step, result, task.history)
+                # Goal-continuation: if the answer explicitly says Jarvis
+                # needs more info or couldn't finish, re-plan ONCE instead
+                # of terminating. Prevents "dumb animal" single-response
+                # behaviour on complex goals where the first turn didn't
+                # complete the work.
+                if (replans < task.max_replans
+                        and _answer_indicates_incomplete(answer, task)):
+                    replans += 1
+                    new_plan = self.planner.replan(
+                        task.goal, task.history,
+                        blocker=f"answer indicates incomplete: {answer[:200]}",
+                    )
+                    if new_plan.steps and new_plan.steps[0].tool != "done":
+                        task.plan = Plan(
+                            id=task.plan.id, goal=task.plan.goal,
+                            steps=task.plan.steps[: i + 1] + new_plan.steps,
+                            notes=task.plan.notes + f" | goal-continue #{replans}",
+                        )
+                        i += 1
+                        continue
                 task.status = "done"
-                task.final_answer = _coerce_answer(step, result, task.history)
+                task.final_answer = answer
                 break
 
             if not result.ok:
@@ -311,6 +332,40 @@ class MultiStepExecutor:
 
 
 _PLACEHOLDER_ANSWERS = {"(done)", "(none)", "", "done"}
+
+_INCOMPLETE_SIGNALS = (
+    "i cannot", "i can't", "i need more", "please clarify",
+    "please provide", "what would you like",
+    "let me know if", "not implemented",
+    "unable to complete",
+)
+
+
+def _answer_indicates_incomplete(answer: str, task) -> bool:
+    """Heuristic: does the final answer indicate Jarvis didn't finish the job?
+
+    Used only for goal-continuation. Conservative — only returns True when
+    the answer shows CLEAR signs of incompleteness. Normal 'done' answers
+    return False."""
+    if not answer or answer in _PLACEHOLDER_ANSWERS:
+        return True
+    a = answer.lower()
+    # Clear "I can't / I need clarification" signals
+    if any(s in a for s in _INCOMPLETE_SIGNALS):
+        return True
+    # Goal has action verbs but the answer is short + descriptive —
+    # suggests Jarvis described instead of doing.
+    goal_l = task.goal.lower() if hasattr(task, "goal") else ""
+    action_verbs = ("build", "create", "make", "write", "develop", "implement",
+                    "generate", "deploy")
+    if (any(v in goal_l for v in action_verbs)
+            and len(a) < 120
+            and not any(w in a for w in (
+                "saved", "created at", "written to", "/tmp/",
+                "/users/", "generated", "file:", "deployed",
+            ))):
+        return True
+    return False
 
 
 def _coerce_answer(step: Step, result: StepResult, history: list[StepResult]) -> str:
