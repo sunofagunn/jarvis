@@ -6,7 +6,7 @@ from jarvis.hud.protocol import (
     Event, Hello,
     ApprovalRequestEvt, AskHumanEvt, ModeChangedEvt, SafeModeChangedEvt,
     TaskStartedEvt, TaskEndedEvt, ReplayTailEvt,
-    PlanCreatedEvt, StepStartedEvt, StepEndedEvt, ReplanEvt,
+    PlanCreatedEvt, StepStartedEvt, StepEndedEvt, ReplanEvt, AgentTraceEvt,
     parse_command,
     ApproveCmd, ReplyCmd, SetModeCmd, SetSafeModeCmd, PromptCmd, GetReplayCmd,
 )
@@ -101,8 +101,8 @@ class HudBridge:
             self.emit(TaskEndedEvt(task_id=tid, ok=False, output=str(e)))
 
     def _run_via_executor(self, text: str, tid: str) -> None:
-        """Execute through MultiStepExecutor, streaming every step to the HUD."""
-        # Generate the plan first so we can broadcast it
+        """Execute through MultiStepExecutor, streaming every step + every
+        internal Hermes sub-tool-call to the HUD."""
         plan = self.executor.planner.decompose(text)
         self.emit(PlanCreatedEvt(
             task_id=tid, goal=text,
@@ -110,18 +110,37 @@ class HudBridge:
                    for s in plan.steps],
         ))
 
-        def on_step(step, result):
-            # A step just finished; emit end event. We approximate step_started
-            # inline (executor doesn't expose begin hook) by emitting it just
-            # before end with zero-delay, which in a real UI looks like both
-            # events in quick succession.
-            idx = self.executor._current_step_index if hasattr(self.executor, "_current_step_index") else 0
-            self.emit(StepStartedEvt(
-                task_id=tid, step_index=idx,
-                step_id=step.id, tool=step.tool,
-                args={k: _truncate(v, 200) for k, v in step.args.items()},
-                rationale=step.rationale,
+        # Track which step is currently executing so we can attribute any
+        # streamed sub-events (Hermes tool calls, etc.) to the right step.
+        current_step: dict = {"step": None, "index": 0}
+
+        def on_progress(evt: dict) -> None:
+            step = current_step["step"]
+            if step is None:
+                return
+            self.emit(AgentTraceEvt(
+                task_id=tid, step_id=step.id,
+                backend=step.tool.split(".", 1)[1] if "." in step.tool else step.tool,
+                kind=str(evt.get("kind", "")),
+                tool=str(evt.get("tool", "")),
+                emoji=str(evt.get("emoji", "")),
+                args=str(evt.get("args", "")),
+                duration_s=evt.get("duration_s"),
+                text=str(evt.get("text", "")),
             ))
+
+        # Install the listener on every agent that supports streaming.
+        for name, agent in (self.executor.orch.agents or {}).items():
+            if hasattr(agent, "set_progress_listener"):
+                try:
+                    agent.set_progress_listener(on_progress)
+                except Exception:
+                    pass
+
+        def on_step(step, result):
+            idx = current_step["index"]
+            current_step["index"] = idx + 1
+            # step_started is emitted just before running, via the hook below
             self.emit(StepEndedEvt(
                 task_id=tid, step_index=idx,
                 step_id=step.id, tool=step.tool,
@@ -132,7 +151,34 @@ class HudBridge:
                 reason=result.reason,
             ))
 
-        task = self.executor.run_plan(plan, on_step=on_step)
+        # Monkey-patch a pre-dispatch hook so the HUD sees 'starting step N'
+        # BEFORE a long Hermes call begins, plus current_step tracking for
+        # sub-event attribution.
+        original_dispatch = self.executor._dispatch
+        exec_self = self.executor
+        def _dispatch_with_hook(step, history, task):
+            current_step["step"] = step
+            self.emit(StepStartedEvt(
+                task_id=tid,
+                step_index=current_step["index"],
+                step_id=step.id, tool=step.tool,
+                args={k: _truncate(v, 200) for k, v in step.args.items()},
+                rationale=step.rationale,
+            ))
+            return original_dispatch(step, history, task)
+        exec_self._dispatch = _dispatch_with_hook
+        try:
+            task = self.executor.run_plan(plan, on_step=on_step)
+        finally:
+            exec_self._dispatch = original_dispatch
+            # clear listeners so injected callback doesn't leak across prompts
+            for name, agent in (self.executor.orch.agents or {}).items():
+                if hasattr(agent, "set_progress_listener"):
+                    try:
+                        agent.set_progress_listener(None)
+                    except Exception:
+                        pass
+
         self.emit(TaskEndedEvt(
             task_id=tid, ok=(task.status == "done"),
             output=task.final_answer or "",

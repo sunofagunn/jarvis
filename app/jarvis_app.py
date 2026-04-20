@@ -96,8 +96,15 @@ def _run_server(port: int) -> None:
                       "memory", "image_gen", "session_search"],
             yolo=True,
         ),
-        "claude_code":  ClaudeCodeBackend(max_turns=3),
-        "codex":        CodexBackend(sandbox="read-only"),
+        # Claude Code with write access to /tmp/jarvis-build/ + approvals
+        # skipped (our verifier already gates risky work).
+        "claude_code":  ClaudeCodeBackend(
+            max_turns=8,
+            allow_dirs=["/tmp/jarvis-build"],
+            skip_permissions=True,
+        ),
+        # Codex with workspace-write so it can also create + edit files.
+        "codex":        CodexBackend(sandbox="workspace-write"),
         "grok":         GrokBackend(),
         "local_hermes": LocalHermesBackend(),
     }

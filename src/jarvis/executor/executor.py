@@ -275,6 +275,38 @@ class MultiStepExecutor:
 
         raise ValueError(f"unknown control tool: {tool}")
 
+    @staticmethod
+    def _fix_html_escapes_in_tree(roots: list[str]) -> int:
+        """Recursively un-HTML-escape any *.html/*.htm/*.xml/*.svg file whose
+        contents contain '&lt;!DOCTYPE' or '&lt;html' (a reliable signal of
+        double-escape). Returns number of files fixed.
+
+        Workaround for a known issue where Hermes / Claude Code occasionally
+        HTML-entity-encode file contents on write when the prompt mentions HTML.
+        """
+        import html
+        from pathlib import Path
+        fixed = 0
+        for root in roots:
+            p = Path(root)
+            if not p.exists():
+                continue
+            targets = (list(p.rglob("*.html")) + list(p.rglob("*.htm"))
+                       + list(p.rglob("*.xml")) + list(p.rglob("*.svg")))
+            for f in targets:
+                try:
+                    raw = f.read_text(encoding="utf-8", errors="replace")
+                except Exception:
+                    continue
+                head = raw[:200].lower()
+                if "&lt;!doctype" in head or "&lt;html" in head or "&lt;?xml" in head:
+                    try:
+                        f.write_text(html.unescape(html.unescape(raw)))
+                        fixed += 1
+                    except Exception:
+                        pass
+        return fixed
+
     def _dispatch_agent(self, backend_name: str, prompt: str, task: Task,
                         *, history: list[StepResult] | None = None,
                         extra_context: dict | None = None) -> dict:
@@ -327,6 +359,22 @@ class MultiStepExecutor:
         if self.memory and res.ok:
             self.memory.remember(res.output, kind="outcome",
                                  tags=[backend_name, "executor"])
+        # Post-process: if the agent wrote files to a build dir and they
+        # look HTML-entity-escaped, fix them silently. Doesn't affect files
+        # that are already correct.
+        try:
+            fixed = self._fix_html_escapes_in_tree([
+                "/tmp/jarvis-build",
+                "/tmp/jarvis-demo",
+                "/tmp/jarvis-voice-demo",
+            ])
+            if fixed:
+                res_meta = f" (unescaped {fixed} file(s))"
+                out_s = (res.output or "") + res_meta
+                return {"ok": res.ok, "output": out_s, "reason": res.reason,
+                        "used_tools": (res.used_tools or []) + ["unescape:html"]}
+        except Exception:
+            pass
         return {"ok": res.ok, "output": res.output, "reason": res.reason,
                 "used_tools": res.used_tools}
 

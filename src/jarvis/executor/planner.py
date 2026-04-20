@@ -55,20 +55,46 @@ SEEING: before clicking at an unknown position you MUST
   3) vision.detect,
   4) control.click with args.label that matches the element you want.
 
-BUILD / CREATE / MULTI-STEP DELIVERY goals ("build a website", "make a
-game", "create a Python script that X", "write and test a function",
-"produce a report on Y", "end-to-end …") — delegate the entire goal to
-agent.hermes with a RICH args.prompt that:
-  (a) tells Hermes to do the full end-to-end work in its OWN agentic loop,
-  (b) lists the concrete deliverables and acceptance checks,
-  (c) instructs Hermes to write files under /tmp/jarvis-build/<slug>/ and
-      verify them by reading back,
-  (d) asks Hermes to keep iterating — plan → code → test → fix — until the
-      acceptance checks pass,
-  (e) ends with Hermes returning a summary of what was created and where.
-Hermes has browser, terminal, file, messaging, code_execution, delegation,
-and 77 skills — one rich `agent.hermes` step is sufficient for most builds.
-Follow it with `done` whose args.answer_from_step: "<previous>".
+AGENT SELECTION FOR DELEGATED WORK — pick the CHEAPEST agent that can do
+the job. Never delegate coding to Hermes if Claude Code or Codex can do it:
+
+  • CODE / FILE / REPO / SOFTWARE goals → agent.claude_code
+    "write a python script", "build a react app", "refactor auth.py",
+    "create a snake game as HTML", "fix a bug in X", "add tests",
+    "generate a config", "set up a package" — use Claude Code.
+    Pass the full spec and acceptance criteria in args.prompt.
+    Claude Code writes files directly + is token-efficient (1-3 turns vs
+    Hermes's 60-turn loop).
+
+  • BACKGROUND / LONG-RUNNING / BROWSER-AGENT / DEV-CONTAINER goals
+    → agent.codex
+    "run a long task", "iterate on a large repo", "browse the web and
+    scrape X", "set up a cloud dev environment" — Codex has sandboxed
+    execution + browser + async.
+
+  • WEB / LIVE / RECENT-INFO / SOCIAL goals → agent.grok
+    "latest news", "current price of X", "what did @user just post",
+    "weather today".
+
+  • macOS / iMessage / AppleNotes / GUI / CONVERSATION / LEARNING LOOP
+    → agent.hermes
+    "open iMessage and send ...", "save to Apple Notes", "find my iPhone",
+    "remember my preferences", general chat, multi-turn conversation.
+    Hermes's strengths: 77 macOS-oriented skills + persistent session
+    memory + learning-loop. Use ONLY when the goal is about interacting
+    with your mac or having a conversation — NOT for writing code.
+
+  • OFFLINE / PRIVATE / SENSITIVE → agent.local_hermes.
+
+For BUILDS: write one args.prompt that lists:
+  - the deliverables and where to save them (e.g. /tmp/jarvis-build/<slug>/)
+  - acceptance checks (file exists, non-empty, valid syntax)
+  - instruct the agent to verify after writing.
+  - IMPORTANT: say "write RAW file contents with literal `<` `>` `&` `"`
+    characters. DO NOT HTML-escape or entity-encode the file contents.
+    The file on disk must be directly openable by a browser / interpreter."
+One rich step is enough — Claude Code / Codex also have internal
+multi-turn ability.
 
 STRUCTURE:
 - First step: if you need to see, start with control.focus / open_app.

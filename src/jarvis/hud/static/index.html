@@ -123,6 +123,13 @@
   .step-row .summary { display: block; color: var(--text); font-size: 11px;
                        word-break: break-word; margin-top: 3px;
                        padding-left: 1.5em; }
+  .trace { display: block; margin-top: 6px; padding-left: 1.5em;
+           border-left: 2px solid var(--edge); font-family: ui-monospace, monospace; }
+  .trace-line { font-size: 11px; color: var(--dim);
+                padding: 2px 6px; word-break: break-word; line-height: 1.35; }
+  .trace-tool_call { color: var(--accent-2); }
+  .trace-status { color: var(--dim); font-style: italic; }
+  .trace-answer_line { color: var(--text); }
   @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.4; }
@@ -318,6 +325,37 @@
     currentPlan.card.appendChild(note);
   }
 
+  function appendAgentTrace(m) {
+    if (!currentPlan) return;
+    const row = currentPlan.rows[m.step_id];
+    if (!row) return;
+    let trace = row.querySelector(".trace");
+    if (!trace) {
+      trace = document.createElement("span");
+      trace.className = "trace";
+      row.appendChild(trace);
+    }
+    const line = document.createElement("div");
+    line.className = "trace-line trace-" + m.kind;
+    let text;
+    if (m.kind === "tool_call") {
+      const dur = m.duration_s ? ` (${m.duration_s.toFixed(1)}s)` : "";
+      text = `${m.emoji||"•"} ${m.tool||""} ${m.args||""}${dur}`;
+    } else if (m.kind === "status") {
+      text = "⋯ " + (m.text || "");
+    } else if (m.kind === "session") {
+      return;   // don't show session ids inline
+    } else if (m.kind === "answer_line") {
+      if (!m.text) return;
+      text = m.text;
+    } else {
+      text = JSON.stringify(m).slice(0, 120);
+    }
+    line.textContent = text;
+    trace.appendChild(line);
+    chat.scrollTop = chat.scrollHeight;
+  }
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({
       "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;",
@@ -394,6 +432,8 @@
         markStepRunning(m);
       } else if (m.type === "step_ended") {
         markStepEnded(m);
+      } else if (m.type === "agent_trace") {
+        appendAgentTrace(m);
       } else if (m.type === "replan") {
         renderReplanNote(m);
       } else if (m.type === "task_ended") {

@@ -88,10 +88,25 @@ class ReplanEvt(BaseModel):
     blocker: str = ""
     replan_index: int = 0
 
+class AgentTraceEvt(BaseModel):
+    """Emitted for every sub-tool-call or status line from a backend that
+    supports streaming (e.g. Hermes). One step_started/ended pair in Jarvis
+    may produce many agent_trace events as the backend works internally."""
+    type: Literal["agent_trace"] = "agent_trace"
+    task_id: str = ""
+    step_id: str = ""
+    backend: str = ""           # "hermes" | "claude_code" | …
+    kind: str = ""              # "tool_call" | "status" | "answer_line" | "session"
+    tool: str = ""              # when kind == tool_call: the tool name
+    emoji: str = ""             # the leading emoji in Hermes's panel
+    args: str = ""              # short inline args (what the tool was called with)
+    duration_s: float | None = None
+    text: str = ""              # for kind=status | answer_line
+
 Event = Union[
     Hello, TaskStartedEvt, TaskEndedEvt, ToolCallEvt, ApprovalRequestEvt,
     AskHumanEvt, ModeChangedEvt, SafeModeChangedEvt, ReplayTailEvt,
-    PlanCreatedEvt, StepStartedEvt, StepEndedEvt, ReplanEvt,
+    PlanCreatedEvt, StepStartedEvt, StepEndedEvt, ReplanEvt, AgentTraceEvt,
 ]
 _event_adapter = TypeAdapter(Event)
 

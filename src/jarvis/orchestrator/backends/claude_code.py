@@ -42,6 +42,8 @@ class ClaudeCodeBackend:
         model: str | None = None,
         max_turns: int | None = None,
         timeout_s: float = 300.0,
+        allow_dirs: list[str] | None = None,
+        skip_permissions: bool = False,
         runner: ClaudeRunner | None = None,
         extra_flags: list[str] | None = None,
     ):
@@ -49,6 +51,12 @@ class ClaudeCodeBackend:
         self.model = model
         self.max_turns = max_turns
         self.timeout_s = timeout_s
+        # Claude Code defaults to the workspace dir only. Tell it about
+        # writable build directories so it doesn't prompt for each write.
+        self.allow_dirs = list(allow_dirs or [])
+        # In autonomous Jarvis mode, Claude's own approval prompts are
+        # redundant with our verifier+safe-mode gates. Allow skipping them.
+        self.skip_permissions = skip_permissions
         self._runner = runner or _default_runner
         self._extra = list(extra_flags or [])
 
@@ -66,6 +74,10 @@ class ClaudeCodeBackend:
             argv += ["--model", self.model]
         if self.max_turns is not None:
             argv += ["--max-turns", str(self.max_turns)]
+        for d in self.allow_dirs:
+            argv += ["--add-dir", d]
+        if self.skip_permissions:
+            argv += ["--dangerously-skip-permissions"]
         argv += self._extra
         return argv
 
