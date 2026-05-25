@@ -9,3 +9,7 @@ build/
 .jarvis/
 .env
 *.env.local
+.DS_Store
+screenshot.png
+groovy_song.mp3
+graphify-out/
